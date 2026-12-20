@@ -1,0 +1,34 @@
+{
+    "_note":  "Colour overrides applied by scripts/rig_wheels.py, keyed by robot then material name. Values are sRGB hex.",
+    "Shreybot":  {
+                     "Powder_Coat__Red_":  "#912E29"
+                 },
+    "BlackBox":  {
+                     "Plastic_-_Translucent_Matte_(Gray)":  "#404040"
+                 },
+    "MantisBot":  {
+                      "Paint_-_Enamel_Glossy_(Red)":  "#7A3A36",
+                      "MATERIAL_NOT_DEFINED":  "#F2F2F2",
+                      "Paint_-_Enamel_Glossy_(Grey)":  {
+                                                           "colour":  "#A4A8AD",
+                                                           "metallic":  0.75,
+                                                           "roughness":  0.38
+                                                       },
+                      "Opaque(176,176,176)":  {
+                                                  "colour":  "#A4A8AD",
+                                                  "metallic":  0.75,
+                                                  "roughness":  0.38
+                                              },
+                      "Steel_-_Satin":  {
+                                            "colour":  "#8A8E93",
+                                            "metallic":  0.9,
+                                            "roughness":  0.4
+                                        },
+                      "Opaque(217,217,217)":  {
+                                                  "colour":  "#8A8E93",
+                                                  "metallic":  0.9,
+                                                  "roughness":  0.4
+                                              },
+                      "Opaque(247,251,255)":  "#D6D9DC"
+                  }
+}

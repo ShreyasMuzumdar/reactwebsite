@@ -31,3 +31,11 @@
   stroke: none;
   opacity: 0.2;
 }
+
+/* Vias (hollow pads) */
+.st3 {
+  fill: none;
+  stroke: var(--accent-primary);
+  stroke-width: 1.6;
+  opacity: 0.25;
+}

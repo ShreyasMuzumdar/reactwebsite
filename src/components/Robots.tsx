@@ -11,6 +11,7 @@ const Robots: React.FC = () => {
       description: "Shreybot is a custom robot project showcasing innovative design and engineering.",
       image: `${baseUrl}files/Shreybot.png`,
       model3d: `${baseUrl}files/Shreybot.usdz`,
+      page3d: "shreybot",
       docs: `https://shreyasmuzumdar.github.io/engineering-documentation/robot-docs/Shreybot`,
     },
     {
@@ -18,6 +19,7 @@ const Robots: React.FC = () => {
       description: "Stretch Bot was our robot during the POWERPLAY season. We won the State Championship and had the highest scoring match in the State Championship with 269 points.",
       image: `${baseUrl}files/StretchBot.png`,
       model3d: `${baseUrl}files/StretchBot.usdz`,
+      page3d: "stretchbot",
       docs: `https://shreyasmuzumdar.github.io/engineering-documentation/robot-docs/StretchBot`,
     },
     {
@@ -25,6 +27,7 @@ const Robots: React.FC = () => {
       description: "BlackBox was our robot during the CENTERSTAGE season. We went to the finals of the State Championship and averaged the highest autonomous robot score.",
       image: `${baseUrl}files/BlackBox.png`,
       model3d: `${baseUrl}files/BlackBox.usdz`,
+      page3d: "blackbox",
       docs: `https://shreyasmuzumdar.github.io/engineering-documentation/robot-docs/BlackBox`,
     },
     {
@@ -32,6 +35,7 @@ const Robots: React.FC = () => {
       description: "MantisBot was our robot during the INTOTHEDEEP season. It uses a camera and differential claw designed to precisely pick up objects with minimal human intervention.",
       image: `${baseUrl}files/MantisBot.png`,
       model3d: `${baseUrl}files/MantisBot.usdz`,
+      page3d: "mantisbot",
       docs: `https://shreyasmuzumdar.github.io/engineering-documentation/robot-docs/MantisBot`,
     }
   ];
@@ -46,11 +50,11 @@ const Robots: React.FC = () => {
     }
   ];
 
-  const RobotCard = ({ robot, show3d = true }: { robot: { name: string; description: string; image: string; docs: string; model3d?: string }, show3d?: boolean }) => (
+  const RobotCard = ({ robot, show3d = true }: { robot: { name: string; description: string; image: string; docs: string; model3d?: string; page3d?: string }, show3d?: boolean }) => (
     <GlareHover className="robot-card">
       <div className="robot-image-container">
         <img src={robot.image} alt={robot.name} className="robot-image" />
-        {show3d && robot.model3d && (
+        {show3d && robot.model3d && !robot.page3d && (
           <div className="image-overlay">
             <a href={robot.model3d} className="view-3d-btn">
               <span>📱</span> View in AR
@@ -62,7 +66,11 @@ const Robots: React.FC = () => {
         <h3 className="robot-name">{robot.name}</h3>
         <p className="robot-description">{robot.description}</p>
         <div className="robot-actions">
-          {show3d && robot.model3d && (
+          {robot.page3d ? (
+            <a href={`${baseUrl}robot.html?id=${robot.page3d}`} className="robot-link primary">
+              <span>🕹️</span> Interactive 3D
+            </a>
+          ) : show3d && robot.model3d && (
             <a href={robot.model3d} className="robot-link primary">
               <span>🥽</span> 3D Preview
             </a>

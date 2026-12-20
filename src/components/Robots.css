@@ -481,3 +481,28 @@
     transform: scale(1);
   }
 }
+
+
+/* Subsection headings (moved here from EducationExperience.css) */
+.subsection-title {
+  display: flex;
+  align-items: center;
+  font-size: 2.2rem;
+  font-weight: 700;
+  color: var(--accent-primary);
+  margin-bottom: 3rem;
+  position: relative;
+}
+
+.subsection-title::after {
+  content: '';
+  flex: 1;
+  height: 2px;
+  background: var(--border-light);
+  margin-left: 20px;
+}
+
+.subsection-icon {
+  font-size: 2.5rem;
+  margin-right: 1rem;
+}
