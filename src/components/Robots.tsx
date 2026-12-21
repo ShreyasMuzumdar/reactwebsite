@@ -90,16 +90,16 @@ const Robots: React.FC = () => {
           Robots
         </h2>
 
-        <h3 className="robots-subsection-title">FTC — Pioneer Robotics (Team 12589)</h3>
-        <div className="robots-grid">
-          {ftcRobots.map((robot, index) => (
+        <h3 className="robots-subsection-title">Rover — Watney MKVII (URC / CIRC)</h3>
+        <div className={`robots-grid ${roverProjects.length === 1 ? 'single-card' : ''}`}>
+          {roverProjects.map((robot, index) => (
             <RobotCard key={index} robot={robot} show3d={true} />
           ))}
         </div>
 
-        <h3 className="robots-subsection-title">Rover — Watney MKVII (URC / CIRC)</h3>
-        <div className={`robots-grid ${roverProjects.length === 1 ? 'single-card' : ''}`}>
-          {roverProjects.map((robot, index) => (
+        <h3 className="robots-subsection-title">FTC — Pioneer Robotics (Team 12589)</h3>
+        <div className="robots-grid">
+          {ftcRobots.map((robot, index) => (
             <RobotCard key={index} robot={robot} show3d={true} />
           ))}
         </div>
