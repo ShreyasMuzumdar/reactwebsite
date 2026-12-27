@@ -1,12 +1,19 @@
-import { memo, Suspense, useEffect, useMemo, useRef, type MutableRefObject } from 'react';
+import { lazy, memo, Suspense, useEffect, useMemo, useRef, type MutableRefObject } from 'react';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import { ContactShadows, Environment, Grid, Html, OrbitControls, useGLTF, useProgress } from '@react-three/drei';
 import * as THREE from 'three';
 import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib';
+import type { DemoSceneCfg, PiecePhase, RobotView } from './robots';
+import Terrain from './Terrain';
+import { groundHeight, terrainHeight } from './terrainField';
 
-/** Joint data written into the .glb by scripts/rig_*.py (glTF extras -> userData). */
+// real-physics demos (Rapier) load only on robots that have one
+const DemoPhysics = lazy(() => import('./DemoPhysics'));
+
+/** Joint data written into the .glb by scripts/rig_*.py or scripts/urdf_to_glb.mjs (glTF extras -> userData). */
 type JointMeta = {
-  type: 'rotate' | 'translate' | 'follow' | 'spin' | 'mix' | 'motor' | 'map' | 'odom' | 'belt';
+  // steer: a swerve module's steering (turned to the way that module has to roll); swerve: its wheel (rolls along it)
+  type: 'rotate' | 'translate' | 'follow' | 'spin' | 'mix' | 'motor' | 'map' | 'odom' | 'belt' | 'cable' | 'steer' | 'swerve';
   axis: [number, number, number];
   driver?: string;     // follow: joint whose value this one tracks
   factor?: number;     // follow: fraction of the driver's travel
@@ -25,6 +32,10 @@ type JointMeta = {
   dir?: number;              // belt: +1 / -1, which way it runs when the wheel rolls forward
   rp?: number;               // belt: the wheel pulley's pitch radius (m)
   phase?: number;            // belt: where the first tooth sits along the path (m), so teeth land in the pulley grooves
+  stops?: { node: string; p: [number, number, number]; r: number; s: number }[];    // cable: its stops, in loop order
+  width?: number;            // cable: belt width (m), across its plane
+  thickness?: number;        // cable: belt thickness (m)
+  closed?: boolean;          // cable: false = a cut belt with two ends (first and last stops)
   limit_by?: { driver: string; points: [number, number][]; min_points?: [number, number][] };   // max angle depends on another joint (collision limits)
   points?: [number, number][];   // map: angle (deg) as a function of the driver joint (e.g. linkage solved in the rig)
   min?: number;        // limits computed by the rig script (e.g. collision limits)
@@ -42,6 +53,8 @@ type Joint = {
   radius: number;      // wheels only, measured from the model
   corner: string;      // wheels only: fl / fr / rl / rr
   belt?: { pts: THREE.Vector3[]; cum: number[]; L: number; teeth: THREE.Object3D[] };   // belt joints
+  module?: [number, number];   // steer / swerve: the module's steering axis from the drivetrain centre (m, forward / left)
+  target?: number;             // steer: the angle it is turning to (rad)
 };
 
 export type JointLimits = Record<string, { min: number; max: number }>;
@@ -52,8 +65,111 @@ export type RigInput = {
   targets: Record<string, number>;   // joint (or group) -> value in degrees or metres
   keys: DriveKeys;                    // WASD + QE driving
   drive?: { x: number; y: number; w: number };   // slider driving, -1..1: forward, left, turn left
+  // a real-physics demo: shown from Play demo until Reset; key changes each time a demo starts
+  scene?: { cfg: DemoSceneCfg; visible: boolean; key: number; phases: Record<string, PieceState> };
   resetPose: number;                  // bump to put the robot back at the start
+  arrived?: boolean;                  // set by the 3D view every frame: every joint has reached its target
+  sceneReady?: boolean;               // set by the demo's physics scene once its field model is loaded and in place
+  flip?: string[];                    // joints whose axis the rig has backwards (turned round when the model loads)
+  demoSlow?: boolean;                 // a demo is playing: joints move more gently, so someone watching can follow
 };
+
+/** A belt or cable that follows moving pulleys (e.g. cascade slide rigging): rebuilt every frame. */
+type CableRig = {
+  mesh: THREE.Mesh;
+  pts: { node: THREE.Object3D; rest: THREE.Vector3; restInv: THREE.Matrix4; r: number; s: number }[];
+  n: THREE.Vector3; u: THREE.Vector3; v: THREE.Vector3; width: number; thick: number; closed: boolean;
+};
+const cableM = new THREE.Matrix4();
+const cableM2 = new THREE.Matrix4();
+const cableV = new THREE.Vector3();
+
+/** Recompute a cable's path from where its pulleys are now and rebuild its band. */
+function updateCable(cb: CableRig, root: THREE.Object3D) {
+  root.updateWorldMatrix(true, false);
+  cableM.copy(root.matrixWorld).invert();
+  const N = cb.pts.length;
+  const C: [number, number][] = [];
+  let depth = 0;
+  for (const pt of cb.pts) {
+    pt.node.updateWorldMatrix(true, false);
+    // how far the part it rides on has moved since rest, applied to the stop's rest position
+    cableM2.multiplyMatrices(cableM, pt.node.matrixWorld).multiply(pt.restInv);
+    cableV.copy(pt.rest).applyMatrix4(cableM2);
+    C.push([cableV.dot(cb.u), cableV.dot(cb.v)]);
+    depth += cableV.dot(cb.n);
+  }
+  depth /= N;
+  // straight runs: tangent lines between consecutive pulleys (signed radius, + = counter-clockwise wrap)
+  const tin: [number, number][] = new Array(N);
+  const tout: [number, number][] = new Array(N);
+  const runs = cb.closed ? N : N - 1;          // a cut belt has no run from its last stop back to its first
+  for (let i = 0; i < runs; i++) {
+    const k2 = (i + 1) % N;
+    const r1 = cb.pts[i].r * cb.pts[i].s, r2 = cb.pts[k2].r * cb.pts[k2].s;
+    const dx = C[k2][0] - C[i][0], dy = C[k2][1] - C[i][1];
+    const L = Math.hypot(dx, dy) || 1e-9;
+    const ux = dx / L, uy = dy / L;
+    const k = Math.max(-1, Math.min(1, (r2 - r1) / L));
+    const h = Math.sqrt(1 - k * k);
+    const nx = k * ux - h * uy, ny = k * uy + h * ux;
+    tout[i] = [C[i][0] - r1 * nx, C[i][1] - r1 * ny];
+    tin[k2] = [C[k2][0] - r2 * nx, C[k2][1] - r2 * ny];
+  }
+  // round each pulley from where the cable arrives to where it leaves, in its wrap sense
+  const path: [number, number][] = [];
+  for (let i = 0; i < N; i++) {
+    const p = cb.pts[i];
+    // a cut belt starts where it leaves its first stop and ends where it reaches its last
+    if (!cb.closed && i === 0) { path.push(tout[0]); continue; }
+    if (!cb.closed && i === N - 1) { path.push(tin[N - 1]); continue; }
+    const a0 = Math.atan2(tin[i][1] - C[i][1], tin[i][0] - C[i][0]);
+    let a1 = Math.atan2(tout[i][1] - C[i][1], tout[i][0] - C[i][0]);
+    if (p.s > 0) { while (a1 < a0) a1 += Math.PI * 2; } else { while (a1 > a0) a1 -= Math.PI * 2; }
+    const steps = Math.max(1, Math.ceil(Math.abs(a1 - a0) / 0.2));
+    for (let s = 0; s <= steps; s++) {
+      const a = a0 + ((a1 - a0) * s) / steps;
+      path.push([C[i][0] + p.r * Math.cos(a), C[i][1] + p.r * Math.sin(a)]);
+    }
+  }
+  // a flat band: thickness in the plane, width along the plane's normal
+  const M = path.length;
+  const pos = new Float32Array(M * 4 * 3);
+  const put = (idx: number, a: number, b: number, w: number) => {
+    pos[idx * 3] = cb.u.x * a + cb.v.x * b + cb.n.x * (depth + w);
+    pos[idx * 3 + 1] = cb.u.y * a + cb.v.y * b + cb.n.y * (depth + w);
+    pos[idx * 3 + 2] = cb.u.z * a + cb.v.z * b + cb.n.z * (depth + w);
+  };
+  for (let i = 0; i < M; i++) {
+    const pa = cb.closed ? path[(i - 1 + M) % M] : path[Math.max(i - 1, 0)];
+    const pb = cb.closed ? path[(i + 1) % M] : path[Math.min(i + 1, M - 1)];
+    let tx = pb[0] - pa[0], ty = pb[1] - pa[1];
+    const tl = Math.hypot(tx, ty) || 1e-9;
+    tx /= tl; ty /= tl;
+    const ox = -ty * cb.thick * 0.5, oy = tx * cb.thick * 0.5;
+    const [x, y] = path[i];
+    put(i * 4, x - ox, y - oy, -cb.width / 2);
+    put(i * 4 + 1, x - ox, y - oy, cb.width / 2);
+    put(i * 4 + 2, x + ox, y + oy, cb.width / 2);
+    put(i * 4 + 3, x + ox, y + oy, -cb.width / 2);
+  }
+  const geo = cb.mesh.geometry as THREE.BufferGeometry;
+  const segs = cb.closed ? M : M - 1;
+  if (!geo.index || geo.index.count !== segs * 4 * 6) {
+    const idx: number[] = [];
+    for (let i = 0; i < segs; i++) {
+      const a = i * 4, b = ((i + 1) % M) * 4;
+      for (let q = 0; q < 4; q++) {
+        const q2 = (q + 1) % 4;
+        idx.push(a + q, b + q, b + q2, a + q, b + q2, a + q2);
+      }
+    }
+    geo.setIndex(idx);
+  }
+  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  geo.computeVertexNormals();
+}
+export type PieceState = { phase: PiecePhase; t0: number; dur: number };
 
 /** Where the robot is on the floor, shared with the camera-follow helper. */
 type Pose = { x: number; z: number; yaw: number; vx: number; vy: number; w: number };
@@ -110,16 +226,22 @@ roughnessFactor = clamp(roughnessFactor * (1.3 - 0.6 * tw), 0.12, 1.0);`);
   mat.customProgramCacheKey = () => 'carbon-twill';
   mat.needsUpdate = true;
 }
-const START_TARGET: [number, number, number] = [0, 0.14, 0];   // constant, so re-renders don't reset the view
+const START_TARGET: [number, number, number] = [0, 0.14, 0];
+// terrain: points along a wheel's footprint (m, along the robot) where the ground is sampled
+const WHEEL_SAMPLES = [-0.1, -0.05, 0, 0.05, 0.1];   // constant, so re-renders don't reset the view
 
 function Robot({
-  url, input, pose, onReady,
-}: { url: string; input: MutableRefObject<RigInput>; pose: MutableRefObject<Pose>; onReady: (limits: JointLimits) => void }) {
+  url, input, pose, onReady, rootRef, shadow, terrain,
+}: { url: string; input: MutableRefObject<RigInput>; pose: MutableRefObject<Pose>; onReady: (limits: JointLimits) => void;
+    rootRef?: MutableRefObject<THREE.Object3D | null>; shadow?: { scale: number; far: number }; terrain?: RobotView['terrain'] }) {
   // Draco decoder bundled with the site (public/draco), so pages don't depend on Google's CDN
   const { scene } = useGLTF(url, `${import.meta.env.BASE_URL}draco/`, true);
+  if (rootRef) rootRef.current = scene;
   const current = useRef<Record<string, number>>({});
   const velocity = useRef<Record<string, number>>({});
   const mover = useRef<THREE.Group>(null);
+  const tilt = useRef<THREE.Group>(null);                                    // terrain: chassis height, pitch and roll
+  const ride = useRef({ h: 0, pitch: 0, roll: 0, rock: 0, init: false });
   const lastReset = useRef(0);
 
   // Find every joint node and remember its rest pose
@@ -129,7 +251,9 @@ function Robot({
     scene.traverse((o) => {
       const raw = (o.userData as { joint?: string | JointMeta }).joint;
       if (!raw) return;
-      const meta: JointMeta = typeof raw === 'string' ? JSON.parse(raw) : raw;
+      const meta0: JointMeta = typeof raw === 'string' ? JSON.parse(raw) : raw;
+      // a joint whose direction the rig got backwards (fixed per robot, e.g. StretchBot's ring): turn its axis round
+      const meta: JointMeta = input.current.flip?.includes(o.name) ? { ...meta0, axis: meta0.axis.map((v) => -v) as typeof meta0.axis } : meta0;
       const j: Joint = {
         node: o, meta, basePos: o.position.clone(), baseQuat: o.quaternion.clone(),
         axis: new THREE.Vector3(...meta.axis).normalize(),
@@ -148,6 +272,20 @@ function Robot({
         const worldAxis = j.axis.clone().applyQuaternion(o.getWorldQuaternion(new THREE.Quaternion()));
         if (worldAxis.z > 0) j.axis.negate();
       }
+      if (meta.type === 'swerve') {
+        // swerve wheel: same rules as a mecanum wheel (radius from its height, + = rolling forward with the
+        // module pointing forward), checked at rest where every module points forward
+        const size = new THREE.Box3().setFromObject(o).getSize(new THREE.Vector3());
+        j.radius = Math.max(size.y / 2, 0.01);
+        const worldAxis = j.axis.clone().applyQuaternion(o.getWorldQuaternion(new THREE.Quaternion()));
+        if (worldAxis.z > 0) j.axis.negate();
+      }
+      if (meta.type === 'steer') {
+        // + = turning left (counter-clockwise seen from above): the world axis must point up
+        const worldAxis = j.axis.clone().applyQuaternion(o.getWorldQuaternion(new THREE.Quaternion()));
+        if (worldAxis.y < 0) j.axis.negate();
+        j.target = 0;
+      }
       if (meta.type === 'belt' && meta.path) {
         // a timing belt: its teeth (children, in name order) travel round this path
         const pts = meta.path.map((p) => new THREE.Vector3(...p));
@@ -165,7 +303,45 @@ function Robot({
     const mid = centres.reduce((a, c) => a.add(c), new THREE.Vector3()).multiplyScalar(1 / Math.max(centres.length, 1));
     const halfLen = Math.max(...centres.map((c) => Math.abs(c.x - mid.x)), 0.05);
     const halfWidth = Math.max(...centres.map((c) => Math.abs(c.z - mid.z)), 0.05);
+    // swerve modules: where each steering axis is (forward, left) from the middle of the modules, so each
+    // module can be pointed and rolled for the robot's motion; the wheel shares its module's position
+    const steers = list.filter((j) => j.meta.type === 'steer');
+    if (steers.length) {
+      const at = steers.map((j) => j.node.getWorldPosition(new THREE.Vector3()));
+      const sm = at.reduce((a, c) => a.add(c), new THREE.Vector3()).multiplyScalar(1 / at.length);
+      const byCorner: Record<string, [number, number]> = {};
+      steers.forEach((j, i) => { j.module = [at[i].x - sm.x, -(at[i].z - sm.z)]; byCorner[j.corner] = j.module; });
+      for (const j of list) if (j.meta.type === 'swerve') j.module = byCorner[j.corner];
+    }
     return { joints: list, turnRadius: halfLen + halfWidth };
+  }, [scene]);
+  // belts / cables that follow moving pulleys: their stops, and where each stop's part sits at rest
+  const cables = useMemo(() => {
+    const out: CableRig[] = [];
+    scene.updateMatrixWorld(true);
+    const rootInv = scene.matrixWorld.clone().invert();
+    scene.traverse((o) => {
+      const raw = (o.userData as { joint?: string | JointMeta }).joint;
+      if (!raw) return;
+      const meta0: JointMeta = typeof raw === 'string' ? JSON.parse(raw) : raw;
+      // a joint whose direction the rig got backwards (fixed per robot, e.g. StretchBot's ring): turn its axis round
+      const meta: JointMeta = input.current.flip?.includes(o.name) ? { ...meta0, axis: meta0.axis.map((v) => -v) as typeof meta0.axis } : meta0;
+      if (meta.type !== 'cable' || !meta.stops) return;
+      const pts = meta.stops.map((cp) => {
+        // three.js strips ':' and '.' from node names, so look the part up the same way
+        const node = scene.getObjectByName(THREE.PropertyBinding.sanitizeNodeName(cp.node)) ?? scene.getObjectByName(cp.node) ?? scene;
+        return { node, rest: new THREE.Vector3(...cp.p), restInv: rootInv.clone().multiply(node.matrixWorld).invert(), r: cp.r, s: cp.s };
+      });
+      const n = new THREE.Vector3(...meta.axis).normalize();
+      const u = new THREE.Vector3(1, 0, 0).addScaledVector(n, -n.x).normalize();
+      const v = new THREE.Vector3().crossVectors(n, u);
+      const mesh = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshStandardMaterial({ color: 0x141414, roughness: 0.8, metalness: 0.05 }));
+      mesh.name = `${o.name}_band`;
+      mesh.frustumCulled = false;
+      scene.add(mesh);
+      out.push({ mesh, pts, n, u, v, width: meta.width ?? 0.008, thick: meta.thickness ?? 0.0016, closed: meta.closed !== false });
+    });
+    return out;
   }, [scene]);
 
   // Centre the robot on the middle of its wheelbase (what a drivetrain turns about), with its
@@ -184,6 +360,36 @@ function Robot({
     }
     return new THREE.Vector3(-c.x, -box.min.y, -c.z);
   }, [scene]);
+
+  // terrain: where each wheel sits at rest (robot frame), how far apart they are, and which way the rocker turns them
+  const suspension = useMemo(() => {
+    if (!terrain) return null;
+    scene.updateMatrixWorld(true);
+    const inv = scene.matrixWorld.clone().invert();
+    const at = (o: THREE.Object3D) => o.getWorldPosition(new THREE.Vector3()).applyMatrix4(inv).add(offset);
+    const wheel: Record<string, THREE.Vector3> = {};
+    let radius = 0.1;
+    for (const j of joints) {
+      if (!/^joint_wheel_(fl|fr|rl|rr)$/.test(j.node.name)) continue;
+      wheel[j.corner] = at(j.node);
+      radius = j.radius;
+    }
+    const rocker = joints.find((j) => j.node.name === terrain.rocker);
+    const flNode = joints.find((j) => j.node.name === 'joint_wheel_fl')?.node;
+    if (!rocker || !flNode || Object.keys(wheel).length < 4) return null;
+    // turn the rocker a little and see whether the front-left wheel goes up or down
+    const y0 = at(flNode).y;
+    rocker.node.quaternion.copy(rocker.baseQuat).multiply(new THREE.Quaternion().setFromAxisAngle(rocker.axis, 0.05));
+    scene.updateMatrixWorld(true);
+    const sign = Math.sign(at(flNode).y - y0) || 1;
+    rocker.node.quaternion.copy(rocker.baseQuat);
+    scene.updateMatrixWorld(true);
+    return {
+      wheel, radius, sign, limit: rocker.meta.max ?? 20,
+      base: (wheel.fl.x + wheel.fr.x) / 2 - (wheel.rl.x + wheel.rr.x) / 2,    // front-rear wheel distance
+      track: (wheel.fr.z + wheel.rr.z) / 2 - (wheel.fl.z + wheel.rl.z) / 2,   // left-right (left = -z)
+    };
+  }, [scene, joints, offset, terrain]);
 
   useEffect(() => {
     scene.traverse((o) => {
@@ -215,7 +421,9 @@ function Robot({
     // ---- mechanisms ease toward their slider targets
     // critically damped spring: starts from rest, glides, and settles without overshoot,
     // so every change (a slider or the next demo step) begins and ends smoothly
-    const W = 5;
+    // how quickly joints settle on their targets: gentler while a demo plays, so each move is easy to follow
+    const W = input.current.demoSlow ? 2.4 : 5;
+    let arrived = true;
     for (const key of Object.keys(targets)) {
       if (current.current[key] === undefined) {
         current.current[key] = targets[key];   // open at the start pose, no animation from 0
@@ -229,7 +437,9 @@ function Robot({
       const settled = Math.abs(targets[key] - next) < 1e-5 && Math.abs(v) < 1e-4;
       current.current[key] = settled ? targets[key] : next;
       velocity.current[key] = settled ? 0 : v;
+      if (Math.abs(targets[key] - current.current[key]) > Math.max(0.002, 0.01 * Math.abs(targets[key]))) arrived = false;
     }
+    input.current.arrived = arrived;
 
     // ---- driving: W/S forward-back, A/D strafe, Q/E turn (robot frame, +X = front)
     const ramp = 1 - Math.exp(-dt * ACCEL);
@@ -249,13 +459,72 @@ function Robot({
     if (mover.current) {
       mover.current.position.set(p.x, 0, p.z);
       mover.current.rotation.y = p.yaw;
-      mover.current.updateMatrixWorld();
-      twillRobotInverse.value.copy(mover.current.matrixWorld).invert();
     }
+    // ---- terrain: every wheel rests on the ground under it. Each side's legs rock to match the slope between its two
+    // wheels (the crossbar turns the other side the opposite way), and the chassis takes the average: pitch from both
+    // sides' front-rear slopes, roll and height from the two sides' mean heights
+    if (suspension && tilt.current) {
+      const S = suspension, R = S.radius, cy = Math.cos(p.yaw), sy = Math.sin(p.yaw);
+      const under = (c: string) => {
+        const w = S.wheel[c];
+        const wx = p.x + cy * w.x + sy * w.z, wz = p.z - sy * w.x + cy * w.z;
+        let top = -1e9;
+        for (const d of WHEEL_SAMPLES) {                 // a wheel of radius R touches the highest point under it
+          for (const e of [-0.04, 0.04]) {               // both edges of the tread
+            const sx = wx + cy * d + sy * e, sz = wz - sy * d + cy * e;
+            top = Math.max(top, terrainHeight(sx, sz) - (R - Math.sqrt(Math.max(R * R - d * d, 0))));
+          }
+        }
+        return top;
+      };
+      const fl = under('fl'), rl = under('rl'), fr = under('fr'), rr = under('rr');
+      const aL = Math.atan2(fl - rl, S.base), aR = Math.atan2(fr - rr, S.base);
+      const pitch = (aL + aR) / 2;
+      const lim = THREE.MathUtils.degToRad(S.limit);
+      const rock = Math.max(-lim, Math.min(lim, aL - pitch));
+      const midL = (fl + rl) / 2, midR = (fr + rr) / 2;
+      const roll = Math.atan2(midL - midR, S.track);
+      const r = ride.current, k = r.init ? 1 - Math.exp(-dt * 14) : 1;
+      r.h += ((midL + midR) / 2 - r.h) * k; r.pitch += (pitch - r.pitch) * k; r.roll += (roll - r.roll) * k; r.rock += (rock - r.rock) * k;
+      r.init = true;
+      tilt.current.position.y = r.h;
+      tilt.current.rotation.set(r.roll, 0, r.pitch, 'YXZ');
+      current.current[terrain?.rocker ?? ''] = THREE.MathUtils.radToDeg(r.rock) * S.sign;
+    }
+    mover.current?.updateMatrixWorld();
+    twillRobotInverse.value.copy((tilt.current ?? mover.current)?.matrixWorld ?? new THREE.Matrix4()).invert();
 
+    const steerAt: Record<string, number> = {};   // swerve: each module's steering angle this frame, by corner
     for (const j of joints) {
       const m = j.meta;
       const name = j.node.name;
+      if (m.type === 'steer' && j.module) {
+        // swerve module: point it the way its steering axis moves (robot motion + turning about the centre);
+        // of the two ways it could face, take the one nearer where it points now (the wheel just rolls backwards),
+        // within its +-90 degree range; standing still it keeps its angle, like the real modules
+        const [px, py] = j.module;
+        const mvx = p.vx - p.w * py, mvy = p.vy + p.w * px;
+        if (Math.hypot(mvx, mvy) > 0.01) {
+          const a = Math.atan2(mvy, mvx);
+          const options = [a, a - Math.PI, a + Math.PI].filter((c) => Math.abs(c) <= Math.PI / 2 + 0.2);
+          j.target = options.reduce((best, c) => (Math.abs(c - j.spin) < Math.abs(best - j.spin) ? c : best), options[0] ?? 0);
+        }
+        j.spin += ((j.target ?? 0) - j.spin) * (1 - Math.exp(-dt * 12));
+        steerAt[j.corner] = j.spin;
+        tmpQ.setFromAxisAngle(j.axis, j.spin);
+        j.node.quaternion.copy(j.baseQuat).multiply(tmpQ);
+        continue;
+      }
+      if (m.type === 'swerve' && j.module) {
+        // the wheel rolls at its module's speed along the way the module points
+        const [px, py] = j.module;
+        const a = steerAt[j.corner] ?? 0;
+        const roll = (p.vx - p.w * py) * Math.cos(a) + (p.vy + p.w * px) * Math.sin(a);
+        j.spin += (roll / j.radius) * dt;
+        tmpQ.setFromAxisAngle(j.axis, j.spin);
+        j.node.quaternion.copy(j.baseQuat).multiply(tmpQ);
+        continue;
+      }
       if (m.type === 'rotate') {
         let deg = current.current[m.group ?? name] ?? 0;
         if (m.limit_by) {
@@ -296,7 +565,12 @@ function Robot({
         const t = p.w * turnRadius;
         const rim = { fl: p.vx + p.vy - t, fr: p.vx - p.vy + t, rl: p.vx - p.vy - t, rr: p.vx + p.vy + t }[
           j.corner as 'fl' | 'fr' | 'rl' | 'rr'] ?? p.vx;
-        j.spin += (m.dir ?? 1) * (rim / (m.wheel_radius ?? 0.048)) * (m.rp ?? 0.019) * dt;
+        if (m.driver) {
+          // a chain/belt driven by a joint: it has run (joint angle x pitch radius) round the loop
+          j.spin = (m.dir ?? 1) * THREE.MathUtils.degToRad(current.current[m.driver] ?? 0) * (m.rp ?? 0.05);
+        } else {
+          j.spin += (m.dir ?? 1) * (rim / (m.wheel_radius ?? 0.048)) * (m.rp ?? 0.019) * dt;
+        }
         const { pts, cum, L, teeth } = j.belt;
         const n = teeth.length;
         for (let i = 0; i < n; i++) {
@@ -364,26 +638,31 @@ function Robot({
         j.node.quaternion.copy(j.baseQuat).multiply(tmpQ);
       }
     }
+    // cables last, once every joint has moved this frame
+    for (const cb of cables) updateCable(cb, scene);
   });
 
   return (
     <group ref={mover}>
-      <group position={offset}>
-        <primitive object={scene} />
+      <group ref={tilt}>
+        <group position={offset}>
+          <primitive object={scene} />
+        </group>
       </group>
-      <ContactShadows position={[0, 0.001, 0]} opacity={0.55} scale={1.2} blur={2.4} far={0.6} />
+      {!terrain && <ContactShadows position={[0, 0.001, 0]} opacity={0.55} scale={shadow?.scale ?? 1.2} blur={2.4} far={shadow?.far ?? 0.6} />}
     </group>
   );
 }
 
 /** Moves the camera with the robot so it stays in view while driving. */
-function Follow({ pose }: { pose: MutableRefObject<Pose> }) {
+function Follow({ pose, terrain }: { pose: MutableRefObject<Pose>; terrain?: boolean }) {
   const controls = useThree((s) => s.controls) as OrbitControlsImpl | null;
   const camera = useThree((s) => s.camera);
   const last = useRef(new THREE.Vector3());
   useFrame(() => {
     if (!controls) return;
-    const now = new THREE.Vector3(pose.current.x, 0, pose.current.z);
+    // on terrain the view also rises and falls with the ground (the soil, not the rocks, so it doesn't jolt)
+    const now = new THREE.Vector3(pose.current.x, terrain ? groundHeight(pose.current.x, pose.current.z) : 0, pose.current.z);
     const step = now.clone().sub(last.current);
     if (step.lengthSq() > 0) {
       camera.position.add(step);
@@ -406,19 +685,23 @@ function Loader() {
 
 function RobotRig({
   url, input, onReady,
-}: { url: string; input: MutableRefObject<RigInput>; onReady: (limits: JointLimits) => void }) {
+  demoLoaded = false,
+  view,
+}: { url: string; input: MutableRefObject<RigInput>; onReady: (limits: JointLimits) => void; demoLoaded?: boolean;
+    view?: RobotView }) {
   const pose = useRef<Pose>({ x: 0, z: 0, yaw: 0, vx: 0, vy: 0, w: 0 });
+  const rootRef = useRef<THREE.Object3D | null>(null);
   return (
     <Canvas
       shadows
       dpr={[1, 2]}
-      camera={{ fov: 32, position: [0.78, 0.5, 0.98], near: 0.01, far: 40 }}
+      camera={{ fov: 32, position: view?.camera ?? [0.78, 0.5, 0.98], near: 0.01, far: 40 }}
       gl={{ antialias: true, toneMapping: THREE.NeutralToneMapping, toneMappingExposure: 0.85 }}
     >
       <ambientLight intensity={0.35} />
-      <directionalLight position={[2, 3, 1.5]} intensity={1.1} />
+      {!view?.terrain && <directionalLight position={[2, 3, 1.5]} intensity={1.1} />}
       <Environment preset="studio" environmentIntensity={0.65} />
-      <Grid
+      {view?.terrain ? <Terrain follow={pose} /> : <Grid
         infiniteGrid
         cellSize={0.05}
         sectionSize={0.5}
@@ -426,21 +709,26 @@ function RobotRig({
         sectionThickness={1.1}
         cellColor="#3a5a6e"
         sectionColor="#5fd3c3"
-        fadeDistance={6}
+        fadeDistance={view?.gridFade ?? 6}
         fadeStrength={1.5}
-      />
+      />}
       <Suspense fallback={<Loader />}>
-        <Robot url={url} input={input} pose={pose} onReady={onReady} />
+        <Robot url={url} input={input} pose={pose} onReady={onReady} rootRef={rootRef} shadow={view?.shadow} terrain={view?.terrain} />
       </Suspense>
+      {input.current.scene && demoLoaded && (
+        <Suspense fallback={null}>
+          <DemoPhysics input={input} rootRef={rootRef} />
+        </Suspense>
+      )}
       <OrbitControls
         makeDefault
-        target={START_TARGET}
+        target={view?.target ?? START_TARGET}
         enableDamping
-        minDistance={0.35}
-        maxDistance={3}
+        minDistance={view?.minDistance ?? 0.35}
+        maxDistance={view?.maxDistance ?? 3}
         maxPolarAngle={Math.PI / 2 - 0.05}
       />
-      <Follow pose={pose} />
+      <Follow pose={pose} terrain={!!view?.terrain} />
     </Canvas>
   );
 }

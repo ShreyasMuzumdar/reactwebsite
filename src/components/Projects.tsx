@@ -7,7 +7,7 @@ import { faPython } from '@fortawesome/free-brands-svg-icons';
 import { faVideo, faPrint, faHouse, faHand, faRobot, faGamepad, faSatellite, faCircle } from '@fortawesome/free-solid-svg-icons';
 
 const Projects = (): React.ReactElement => {
-  const [activeFilter, setActiveFilter] = useState<string>('All');
+  const [activeFilter, setActiveFilter] = useState<string>('Featured');
   const [searchTerm, setSearchTerm] = useState<string>('');
 
   const iconMap = {
@@ -96,10 +96,21 @@ const Projects = (): React.ReactElement => {
     }
   ];
 
-  const filterCategories = ["All", "AI & ML", "Computer Vision", "Arduino", "IoT", "Automation", "3D Printing", "Raspberry Pi","Python"];
+  // Projects shown by default in the "Featured" view (max 3). Use the exact titles from the list above.
+  const featuredTitles = [
+    "Satellite Tracking Project",
+    "Hermes AI Assistant",
+    "Auto Tracking Camera",
+  ].slice(0, 3);
+
+  const isFeatured = (title: string) => featuredTitles.includes(title);
+
+  const filterCategories = ["Featured", "All", "AI & ML", "Computer Vision", "Arduino", "IoT", "Automation", "3D Printing", "Raspberry Pi","Python"];
 
   const filteredProjects = projects.filter(project => {
-    const matchesCategory = activeFilter === 'All' || project.categories.includes(activeFilter);
+    const matchesCategory =
+      activeFilter === 'All' ||
+      (activeFilter === 'Featured' ? isFeatured(project.title) : project.categories.includes(activeFilter));
     const matchesSearch = searchTerm === '' || 
       project.title.toLowerCase().includes(searchTerm.toLowerCase()) ||
       project.description.toLowerCase().includes(searchTerm.toLowerCase()) ||
@@ -107,6 +118,11 @@ const Projects = (): React.ReactElement => {
     
     return matchesCategory && matchesSearch;
   });
+
+  // In the Featured view, show projects in the order listed in featuredTitles
+  if (activeFilter === 'Featured') {
+    filteredProjects.sort((a, b) => featuredTitles.indexOf(a.title) - featuredTitles.indexOf(b.title));
+  }
 
   return (
     <section id="projects" className="projects-section">
@@ -135,7 +151,12 @@ const Projects = (): React.ReactElement => {
                 onClick={() => setActiveFilter(category)}
               >
                 {category}
-                {category !== 'All' && (
+                {category === 'Featured' && (
+                  <span className="filter-count">
+                    {projects.filter(project => isFeatured(project.title)).length}
+                  </span>
+                )}
+                {category !== 'All' && category !== 'Featured' && (
                   <span className="filter-count">
                     {projects.filter(project => project.categories.includes(category)).length}
                   </span>
@@ -147,11 +168,11 @@ const Projects = (): React.ReactElement => {
             ))}
           </div>
           
-          {(activeFilter !== 'All' || searchTerm !== '') && (
+          {(activeFilter !== 'Featured' || searchTerm !== '') && (
             <button 
               className="clear-filter-btn"
               onClick={() => {
-                setActiveFilter('All');
+                setActiveFilter('Featured');
                 setSearchTerm('');
               }}
             >

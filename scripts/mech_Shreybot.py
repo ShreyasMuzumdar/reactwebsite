@@ -422,12 +422,14 @@ mech["fixed_slide_parts"] = len([n for n, f in members.items() if f == 0])
 # ---- tine rollers: shaft + tines + collars spin; flanged bearings stay in the frame
 ROLLERS = {k: (y + OFF.y, z + OFF.z) for k, (y, z) in {"a": (-285.6, -15.3), "b": (-400.2, 22.3), "c": (-286.1, 79.9)}.items()}
 BEARINGS = {"Body1:185", "Body1:186", "Body1:174", "Body1:173", "Body1:198", "Body1:199"}
+# the bottom set of tines runs the opposite way: it lifts objects up into the depositor (Shreyas)
+BOTTOM_ROLLER = min(ROLLERS, key=lambda k: ROLLERS[k][1])
 for key, (ry, rz) in ROLLERS.items():
     parts = [n for n in info if n not in assigned and n not in BEARINGS
              and abs(centre[n].y - ry) <= 6 and abs(centre[n].z - rz) <= 6]
     xs = [centre[n].x for n in parts]
     j = make_mech_joint(f"joint_intake_{key}", ((min(xs) + max(xs)) / 2, ry, rz), type="motor",
-                        axis=(1, 0, 0), group="intake", speed=9.0, label="Intake")
+                        axis=(1, 0, 0), group="intake", speed=-9.0 if key == BOTTOM_ROLLER else 9.0, label="Intake")
     mech[f"intake_{key}_parts"] = attach_parts(parts, j, f"intake_roller_{key}")
 
 # ---- duck spinner: motor gear and wheel gear are the same size, so same speed, opposite way

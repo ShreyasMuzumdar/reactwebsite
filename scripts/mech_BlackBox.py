@@ -88,7 +88,9 @@ def _loop(c1, r1, c2, r2, steps=72):
     d = c2 - c1; D = np.linalg.norm(d); u = d / D
     beta = math.asin(max(-1.0, min(1.0, (r1 - r2) / D)))
     base = math.atan2(u[1], u[0])
-    a1, a2 = base + math.pi / 2 + beta, base - math.pi / 2 - beta   # tangent points' angles on pulley 1
+    # external tangents: the normal is (90 deg - beta) either side of the centre line, so the chain leaves
+    # the small sprocket and meets the big one on their common tangents (equal sizes: beta = 0)
+    a1, a2 = base + math.pi / 2 - beta, base - math.pi / 2 + beta   # tangent points' angles
     pts = []
     span2 = (a1 - a2) % (2 * math.pi)                       # pulley 2 wraps the side facing away from pulley 1
     for k in range(steps + 1):

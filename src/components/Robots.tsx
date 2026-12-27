@@ -5,22 +5,15 @@ import GlareHover from './GlareHover';
 const Robots: React.FC = () => {
   const baseUrl = import.meta.env.BASE_URL;
   
+  // newest robot first; docs pages use lowercase addresses on the published docs site
   const ftcRobots = [
     {
-      name: "Shreybot",
-      description: "Shreybot is a custom robot project showcasing innovative design and engineering.",
-      image: `${baseUrl}files/Shreybot.png`,
-      model3d: `${baseUrl}files/Shreybot.usdz`,
-      page3d: "shreybot",
-      docs: `https://shreyasmuzumdar.github.io/engineering-documentation/robot-docs/Shreybot`,
-    },
-    {
-      name: "StretchBot",
-      description: "Stretch Bot was our robot during the POWERPLAY season. We won the State Championship and had the highest scoring match in the State Championship with 269 points.",
-      image: `${baseUrl}files/StretchBot.png`,
-      model3d: `${baseUrl}files/StretchBot.usdz`,
-      page3d: "stretchbot",
-      docs: `https://shreyasmuzumdar.github.io/engineering-documentation/robot-docs/StretchBot`,
+      name: "MantisBot",
+      description: "MantisBot was our robot during the INTOTHEDEEP season. It uses a camera and differential claw designed to precisely pick up objects with minimal human intervention.",
+      image: `${baseUrl}files/MantisBot.png`,
+      model3d: `${baseUrl}files/MantisBot.usdz`,
+      page3d: "mantisbot",
+      docs: `https://shreyasmuzumdar.github.io/engineering-documentation/robot-docs/mantisbot`,
     },
     {
       name: "BlackBox",
@@ -28,16 +21,24 @@ const Robots: React.FC = () => {
       image: `${baseUrl}files/BlackBox.png`,
       model3d: `${baseUrl}files/BlackBox.usdz`,
       page3d: "blackbox",
-      docs: `https://shreyasmuzumdar.github.io/engineering-documentation/robot-docs/BlackBox`,
+      docs: `https://shreyasmuzumdar.github.io/engineering-documentation/robot-docs/blackbox`,
     },
     {
-      name: "MantisBot",
-      description: "MantisBot was our robot during the INTOTHEDEEP season. It uses a camera and differential claw designed to precisely pick up objects with minimal human intervention.",
-      image: `${baseUrl}files/MantisBot.png`,
-      model3d: `${baseUrl}files/MantisBot.usdz`,
-      page3d: "mantisbot",
-      docs: `https://shreyasmuzumdar.github.io/engineering-documentation/robot-docs/MantisBot`,
-    }
+      name: "StretchBot",
+      description: "Stretch Bot was our robot during the POWERPLAY season. We won the State Championship and had the highest scoring match in the State Championship with 269 points.",
+      image: `${baseUrl}files/StretchBot.png`,
+      model3d: `${baseUrl}files/StretchBot.usdz`,
+      page3d: "stretchbot",
+      docs: `https://shreyasmuzumdar.github.io/engineering-documentation/robot-docs/stretchbot`,
+    },
+    {
+      name: "Shreybot",
+      description: "Shreybot is a custom robot project showcasing innovative design and engineering.",
+      image: `${baseUrl}files/Shreybot.png`,
+      model3d: `${baseUrl}files/Shreybot.usdz`,
+      page3d: "shreybot",
+      docs: `https://shreyasmuzumdar.github.io/engineering-documentation/robot-docs/shreybot`,
+    },
   ];
 
   const roverProjects = [
@@ -46,7 +47,8 @@ const Robots: React.FC = () => {
       description: "The sand-collection auger I designed for Watney MKVII, Northeastern's rover for the University Rover Challenge (URC) and Canadian International Rover Challenge (CIRC). Iterated from an ice-auger drill to a straight-tube design after real sample-yield testing.",
       image: `${baseUrl}files/WatneyMKVII.png`,
       model3d: `${baseUrl}files/WatneyMKVII.usdz`,
-      docs: `https://shreyasmuzumdar.github.io/engineering-documentation/robot-docs/Auger`,
+      page3d: "watneymkvii",
+      docs: `https://shreyasmuzumdar.github.io/engineering-documentation/robot-docs/watney-mkvii`,
     }
   ];
 

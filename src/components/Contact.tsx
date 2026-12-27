@@ -1,6 +1,5 @@
 import React from 'react';
 import './Contact.css';
-import FloatingElement from './FloatingElement';
 import TypewriterEffect from './TypewriterEffect';
 
 const Contact: React.FC = () => {

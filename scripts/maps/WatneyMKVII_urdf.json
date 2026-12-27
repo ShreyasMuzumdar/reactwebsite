@@ -1,0 +1,44 @@
+{
+  "_note": "Map for scripts/urdf_to_glb.mjs: Watney MKVII from the 2025 rover URDF (rover-urdf-viewer/models/rover_2025_standalone). Joint names must match the controls in src/robot/robots.ts.",
+  "name": "WatneyMKVII",
+  "frame": { "front": "-y", "left": "+x", "up": "+z" },
+  "finish": {
+    "grey":       { "roughness": 0.42, "metalness": 0.65 },
+    "chassis":    { "roughness": 0.45, "metalness": 0.15 },
+    "carbon":     { "roughness": 0.45, "metalness": 0.1 },
+    "black":      { "roughness": 0.6,  "metalness": 0.1 },
+    "tread":      { "roughness": 0.85, "metalness": 0.0 },
+    "white":      { "roughness": 0.5,  "metalness": 0.3 },
+    "deck_panel": { "roughness": 0.3,  "metalness": 0.0 },
+    "side_panel": { "roughness": 0.3,  "metalness": 0.0 }
+  },
+  "joints": {
+    "ax1-turret":         { "name": "joint_turret" },
+    "ax2-shoulder":       { "name": "joint_shoulder" },
+    "ax3-elbow":          { "name": "joint_elbow" },
+    "ax4-elbow-roll":     { "name": "joint_forearm_roll" },
+    "ax5-wrist-pitch":    { "name": "joint_wrist_pitch" },
+    "ax6-wrist-roll":     { "name": "joint_wrist_roll" },
+    "ax7-claw":           { "name": "joint_claw" },
+    "ax7-claw-mirror":    { "name": "joint_claw_mirror" },
+    "left_rocker_joint":  { "name": "joint_rocker" },
+    "right_rocker_joint": { "name": "joint_rocker_right" },
+    "differential_joint": { "name": "joint_differential" },
+    "front_left_steer_joint":  { "name": "joint_steer_fl", "type": "steer" },
+    "front_right_steer_joint": { "name": "joint_steer_fr", "type": "steer" },
+    "rear_left_steer_joint":   { "name": "joint_steer_rl", "type": "steer" },
+    "rear_right_steer_joint":  { "name": "joint_steer_rr", "type": "steer" },
+    "front_left_wheel_joint":  { "name": "joint_wheel_fl", "type": "swerve" },
+    "front_right_wheel_joint": { "name": "joint_wheel_fr", "type": "swerve" },
+    "rear_left_wheel_joint":   { "name": "joint_wheel_rl", "type": "swerve" },
+    "rear_right_wheel_joint":  { "name": "joint_wheel_rr", "type": "swerve" }
+  },
+  "_zed": "Website only (the URDF keeps a simple box): the ZED 2i in its 'New Camera Mount', from ZED2i.STEP / New Camera Mount.STEP, meshes in cad/WatneyMKVII (mm). The mount's six flange holes are the six screw holes on the chassis front face (grid centre 0, -0.072, -0.1622 in chassis_base). Positions in chassis_base, m.",
+  "colors": { "zed": [0.16, 0.16, 0.17, 1], "lens": [0.05, 0.07, 0.12, 1] },
+  "drop": { "chassis_base": [[-0.095, -0.122, -0.197], [0.095, -0.070, -0.127]] },
+  "extras": [
+    { "link": "chassis_base", "file": "../../cad/WatneyMKVII/zed_mount.STL",    "xyz": [-0.0955, -0.079, -0.1972],  "rpy": [1.5707963268, 0, 0], "scale": 0.001, "material": "black" },
+    { "link": "chassis_base", "file": "../../cad/WatneyMKVII/zed2i.STL",        "xyz": [0.00895, -0.0713, -0.1596], "rpy": [0, 0, 0], "scale": 0.001, "material": "zed" },
+    { "link": "chassis_base", "file": "../../cad/WatneyMKVII/zed2i_lenses.STL", "xyz": [0.00895, -0.0713, -0.1596], "rpy": [0, 0, 0], "scale": 0.001, "material": "lens" }
+  ]
+}

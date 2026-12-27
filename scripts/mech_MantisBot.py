@@ -91,7 +91,9 @@ def _loop(c1, r1, c2, r2, steps=72):
     d = c2 - c1; D = np.linalg.norm(d); u = d / D
     beta = math.asin(max(-1.0, min(1.0, (r1 - r2) / D)))
     base = math.atan2(u[1], u[0])
-    a1, a2 = base + math.pi / 2 + beta, base - math.pi / 2 - beta   # tangent points' angles on pulley 1
+    # external tangents: the normal is (90 deg - beta) either side of the centre line, so the chain leaves
+    # the small sprocket and meets the big one on their common tangents (equal sizes: beta = 0)
+    a1, a2 = base + math.pi / 2 - beta, base - math.pi / 2 + beta   # tangent points' angles
     pts = []
     span2 = (a1 - a2) % (2 * math.pi)                       # pulley 2 wraps the side facing away from pulley 1
     for k in range(steps + 1):
@@ -877,6 +879,203 @@ for _o in [o for o in scene.objects if o.name.startswith("htd_tooth_") or o.name
     bpy.data.objects.remove(_o, do_unlink=True)
 bpy.context.view_layer.update()
 mech["chassis_belts"] = _belts
+# ---------------------------------------------------------------------------- slide-pivot chain
+# Shreyas: an 8 mm pitch steel chain (ServoCity 52-link loop style) on the slide pivot: from the pivot
+# motor's 14T sprocket (.823) to the 42T sprocket (.711) that turns with the pivot. The motor sprocket is
+# first slid along its shaft into the big sprocket's plane; when the slides pivot, the chain's links
+# travel round the loop (a "belt" joint driven by the pivot angle) and the motor sprocket and its shaft
+# turn 42/14 = 3x the pivot angle (a "mix" joint); the motor body stays still.
+PIVOT_CHAIN = ("Body1:823", "Body1:711", 14, 42)       # drive sprocket, driven sprocket, teeth
+_ds, _bs, _Nd, _Nb = PIVOT_CHAIN
+if _ds in scene.objects and _bs in scene.objects:
+    def _ring_plane(n):
+        W = _wverts(n)
+        cx, cz = (W[:, 0].max() + W[:, 0].min()) / 2, (W[:, 2].max() + W[:, 2].min()) / 2
+        r = np.hypot(W[:, 0] - cx, W[:, 2] - cz)
+        ring = W[r > 0.9 * r.max()]                                     # the tooth ring
+        return (cx, cz), (ring[:, 1].max() + ring[:, 1].min()) / 2
+    (_cd, _yd), (_cb, _yb) = _ring_plane(_ds), _ring_plane(_bs)
+    # 1. slide the drive sprocket (and its hub pieces) into the big sprocket's plane
+    _dparts = [n for n in _assembly(_ds, _cd) if scene.objects[n].parent is None]
+    _dy = _yb - _yd
+    for _n in _dparts:
+        _o = scene.objects[_n]
+        _o.matrix_world = Matrix.Translation(Vector((0, _dy * MM, 0))) @ _o.matrix_world
+    # 2. the chain path round both pitch circles (8 mm pitch: pitch radius = 4 / sin(pi / N))
+    _rpd, _rpb = 4.0 / math.sin(math.pi / _Nd), 4.0 / math.sin(math.pi / _Nb)
+    _P3c = [np.array([p[0], _yb, p[1]]) for p in _loop(_cd, _rpd, _cb, _rpb, steps=60)]
+    _segc = [np.linalg.norm(_P3c[(i + 1) % len(_P3c)] - _P3c[i]) for i in range(len(_P3c))]
+    _Lc = float(sum(_segc)); _nl = int(round(_Lc / 8.0))
+    # a chain link: two side plates either side of a roller, X = along the chain, Y = across, Z = out
+    import bmesh as _bmc
+    _bm = _bmc.new()
+    def _box(x0, x1, y0, y1, z0, z1):
+        vs = [_bm.verts.new((x * MM, y * MM, z * MM)) for x in (x0, x1) for y in (y0, y1) for z in (z0, z1)]
+        for f_ in ((0, 1, 3, 2), (4, 6, 7, 5), (0, 4, 5, 1), (2, 3, 7, 6), (0, 2, 6, 4), (1, 5, 7, 3)):
+            _bm.faces.new([vs[k] for k in f_])
+    _box(-5.6, 5.6, 2.9, 3.9, -3.6, 3.6); _box(-5.6, 5.6, -3.9, -2.9, -3.6, 3.6)
+    _cyl = _bmc.ops.create_cone(_bm, cap_ends=True, cap_tris=False, segments=12, radius1=2.5 * MM, radius2=2.5 * MM, depth=5.8 * MM)
+    _bmc.ops.rotate(_bm, verts=_cyl["verts"], cent=(0, 0, 0), matrix=Matrix.Rotation(math.radians(90), 3, "X"))
+    _link_me = bpy.data.meshes.new("chain_link"); _bm.to_mesh(_link_me); _bm.free()
+    _chain_mat = bpy.data.materials.new("Chain_Steel"); _chain_mat.use_nodes = True
+    _cb_ = next(nd for nd in _chain_mat.node_tree.nodes if nd.type == "BSDF_PRINCIPLED")
+    _cb_.inputs["Base Color"].default_value = (0.18, 0.185, 0.19, 1); _cb_.inputs["Metallic"].default_value = 0.85
+    _cb_.inputs["Roughness"].default_value = 0.4
+    _link_me.materials.append(_chain_mat)
+    # orientation (Z outward) and running direction (positive pivot turns the big sprocket about the pivot axis)
+    _t0 = _P3c[1] - _P3c[0]; _t0 /= np.linalg.norm(_t0)
+    _near_b = np.linalg.norm(_P3c[0][[0, 2]] - np.array(_cb)) < np.linalg.norm(_P3c[0][[0, 2]] - np.array(_cd))
+    _outw = _P3c[0] - np.array([(_cb if _near_b else _cd)[0], _yb, (_cb if _near_b else _cd)[1]])
+    _flipc = 1.0 if np.dot(np.cross(_t0, [0, 1.0, 0]), _outw) > 0 else -1.0
+    _pj = scene.objects.get("joint_pivot")
+    _kax = json.loads(_pj["joint"])["axis"] if _pj is not None else [0, 0, 1]
+    _k = np.array([_kax[0], -_kax[2], _kax[1]])                      # glTF -> Blender
+    _ib = min(range(len(_P3c)), key=lambda i: abs(np.linalg.norm(_P3c[i][[0, 2]] - np.array(_cb)) - _rpb)
+              + (0 if np.linalg.norm(_P3c[i][[0, 2]] - np.array(_cb)) < np.linalg.norm(_P3c[i][[0, 2]] - np.array(_cd)) else 1e6))
+    _tb = _P3c[(_ib + 1) % len(_P3c)] - _P3c[_ib]
+    _rb = _P3c[_ib] - np.array([_cb[0], _yb, _cb[1]])
+    _dirc = 1.0 if np.dot(np.cross(_k, _rb), _tb) > 0 else -1.0
+    _cj = make_mech_joint("joint_chain_pivot", (0, 0, 0), type="belt", axis=(0, _flipc, 0),
+                          path=[[round(v, 6) for v in to_gltf(tuple(p * MM))] for p in _P3c],
+                          length=round(_Lc * MM, 6), teeth=_nl, dir=_dirc, rp=round(_rpb * MM, 5),
+                          driver="joint_pivot", phase=0.0)
+    _cumc = np.concatenate([[0.0], np.cumsum(_segc)])
+    for _i in range(_nl):
+        _sarc = _i * _Lc / _nl
+        _si = int(np.searchsorted(_cumc, _sarc, side="right") - 1) % len(_P3c)
+        _fr = (_sarc - _cumc[_si]) / max(_segc[_si], 1e-9)
+        _pos = _P3c[_si] + (_P3c[(_si + 1) % len(_P3c)] - _P3c[_si]) * _fr
+        _tg = _P3c[(_si + 1) % len(_P3c)] - _P3c[_si]; _tg /= np.linalg.norm(_tg)
+        _yv = np.array([0, _flipc, 0.0]); _zv = np.cross(_tg, _yv)
+        _Mt = Matrix(((_tg[0], _yv[0], _zv[0], _pos[0] * MM), (_tg[1], _yv[1], _zv[1], _pos[1] * MM),
+                      (_tg[2], _yv[2], _zv[2], _pos[2] * MM), (0, 0, 0, 1)))
+        _lo = bpy.data.objects.new(f"chain_link_{_i:03d}", _link_me)
+        scene.collection.objects.link(_lo); _lo.matrix_world = _Mt
+        _lo.parent = _cj; _lo.matrix_parent_inverse = _cj.matrix_world.inverted(); _lo.matrix_world = _Mt
+    # 3. the drive sprocket and the motor's output shaft turn 3x the pivot, same direction (chain drive)
+    _sparts = [n for n in _assembly(_ds, _cd, extra_long=True) if scene.objects[n].parent is None]
+    _sj = make_mech_joint("joint_pivot_motor_sprocket", (_cd[0], _yb, _cd[1]), type="mix",
+                          axis=tuple(float(v) for v in _k), terms={"joint_pivot": round(float(_rpb / _rpd), 4)})
+    for _n in _sparts:
+        _o = scene.objects[_n]; _mw = _o.matrix_world.copy(); _o.parent = _sj; _o.matrix_world = _mw; assigned.add(_n)
+    _cdist = math.dist(_cd, _cb)
+    mech["pivot_chain"] = {"links": _nl, "length_mm": round(_Lc, 1), "centre_distance_mm": round(_cdist, 1),
+                           "drive_sprocket_moved_mm": round(float(_dy), 2), "ratio": round(_rpb / _rpd, 3),
+                           "dir": _dirc, "turning_parts": _sparts}
+# ---------------------------------------------------------------------------- slide motor belt
+# Shreyas: the belt from the upper slide-base motor's pulley (.818, 24T HTD, between flanges .819/.820)
+# to the pulley on the pivot axle (Body2:59). Smooth on both sides like the chassis belts, resting on
+# both pulleys, in the motor pulley's plane (centred between its flanges).
+SLIDE_MOTOR_BELT = ("Body1:818", "Body2:59", ("Body1:819", "Body1:820"))
+_mp2, _ap2, _fl2 = SLIDE_MOTOR_BELT
+if _mp2 in scene.objects and _ap2 in scene.objects:
+    def _xz_dia(n):
+        W = _wverts(n)
+        return ((W[:, 0].max() + W[:, 0].min()) / 2, (W[:, 2].max() + W[:, 2].min()) / 2), max(np.ptp(W[:, 0]), np.ptp(W[:, 2]))
+    (_c1b, _od1b), (_c2b, _od2b) = _xz_dia(_mp2), _xz_dia(_ap2)
+    _fys = [_ymid(n)[0] for n in _fl2 if n in scene.objects]
+    _ypb = sum(_fys) / len(_fys) if len(_fys) == 2 else _ymid(_mp2)[0]
+    _r1b, _r2b = (_od1b + 1.14) / 2, (_od2b + 1.14) / 2                 # HTD-5 pitch radii
+    import bmesh as _bms
+    _bm = _bms.new()
+    _inn = [np.array(p) for p in _loop(_c1b, _r1b - 0.55, _c2b, _r2b - 0.55, steps=60)]
+    _out = [np.array(p) for p in _loop(_c1b, _r1b + 1.9, _c2b, _r2b + 1.9, steps=60)]
+    _rings = []
+    for _pi, _po in zip(_inn, _out):
+        _rings.append([_bm.verts.new((_pi[0] * MM, (_ypb + _s * 4.5) * MM, _pi[1] * MM)) for _s in (-1, 1)] +
+                      [_bm.verts.new((_po[0] * MM, (_ypb + _s * 4.5) * MM, _po[1] * MM)) for _s in (1, -1)])
+    for _i in range(len(_rings)):
+        _r0, _r1 = _rings[_i], _rings[(_i + 1) % len(_rings)]
+        for _q in range(4):
+            _bm.faces.new((_r0[_q], _r0[(_q + 1) % 4], _r1[(_q + 1) % 4], _r1[_q]))
+    _bme = bpy.data.meshes.new("htd_band_slide_motor"); _bm.to_mesh(_bme); _bm.free(); _bme.materials.append(_belt_mat)
+    scene.collection.objects.link(bpy.data.objects.new("htd_band_slide_motor", _bme))
+    _P2 = _loop(_c1b, _r1b, _c2b, _r2b, steps=60)
+    _Lb = sum(math.dist(_P2[i], _P2[(i + 1) % len(_P2)]) for i in range(len(_P2)))
+    mech["slide_motor_belt"] = {"length_mm": round(_Lb, 1), "teeth_equiv": round(_Lb / 5, 1),
+                                "centre_distance_mm": round(math.dist(_c1b, _c2b), 1),
+                                "pulley_od_mm": [round(float(_od1b), 1), round(float(_od2b), 1)], "plane_y": round(float(_ypb), 1)}
+# ---------------------------------------------------------------------------- slide extension belt (cascade rigging)
+# Shreyas's drawing: one continuous belt from the red pulley on the pivot axle (Body2:59) over the base
+# idler, out to the far idler, then zig-zagging base <-> far over each stage's pulleys, to the carriage's
+# anchor pins and back along the bottom round the red pulley. The viewer rebuilds it every frame from
+# where its pulleys are (a "cable" joint: each stop = position, radius, wrap sense, the part it rides on),
+# so it follows the stages as they extend and the slides as they pivot. Wrap sense in the X-Z plane
+# (X = out along the slides, Z = up): +1 counter-clockwise, -1 clockwise.
+SLIDE_RIGGING = [
+    # (parts whose centre is the stop,   radius mm, sense, rides on)
+    # one cut belt: it starts on one carriage anchor pin and ends on the other (Shreyas)
+    (("Body1:948",),                       3.8, +1, "joint_rail_Body1:966"),       # belt end: carriage pin (base side)
+    (("Body2:59",),                       20.0, -1, "joint_pivot"),               # red pulley (pivot axle)
+    (("Body1:970", "Body1:972"),           5.25, -1, "joint_pivot"),               # base idler, top
+    (("Body1:977", "Body1:979"),           5.25, -1, "joint_pivot"),               # far idler, top
+    (("Body1:926", "Body1:928"),           5.25, +1, "joint_rail_Body1:952"),      # stage 1, base end
+    (("Body1:940", "Body1:942"),           5.25, -1, "joint_rail_Body1:959"),      # stage 1, far end
+    (("Body1:919", "Body1:921"),           5.25, +1, "joint_rail_Body1:958"),      # stage 2, base end
+    (("Body1:933", "Body1:935"),           5.25, -1, "joint_rail_Body1:965"),      # stage 2, far end
+    (("Body1:946",),                       3.8, +1, "joint_rail_Body1:966"),       # belt end: carriage pin (far side)
+]
+_stops, _ok = [], True
+_ybelt = None
+_pair_mids = []
+for _parts, _rad, _sense, _node in SLIDE_RIGGING:
+    _have = [p for p in _parts if p in scene.objects]
+    if not _have or _node not in scene.objects:
+        _ok = False; break
+    _W = np.vstack([_wverts(p) for p in _have])
+    _cx, _cz = (_W[:, 0].max() + _W[:, 0].min()) / 2, (_W[:, 2].max() + _W[:, 2].min()) / 2
+    if len(_have) == 2:
+        _pair_mids.append((_W[:, 1].max() + _W[:, 1].min()) / 2)         # each bearing pair's mid-plane
+    _stops.append([_cx, _cz, _rad, _sense, _node])
+if _ok:
+    # the plane most of the pulleys share (the new top idler sits ~7 mm further over)
+    _ybelt = float(np.median(_pair_mids)) if _pair_mids else 278.8
+    # glTF node names lose ':' and '.' (three.js sanitises them); the viewer sanitises too
+    make_mech_joint("joint_cable_slides", (0, 0, 0), type="cable", axis=(0, -1, 0), width=0.008, thickness=0.0016, closed=False,
+                    stops=[{"node": n, "p": [round(v, 6) for v in to_gltf((x * MM, _ybelt * MM, z * MM))],
+                             "r": round(r * MM, 6), "s": s} for x, z, r, s, n in _stops])
+    # a joint with nothing under it is pruned by the Draco/optimize step, so give it a 0.2 mm triangle
+    # hidden inside the red pulley's hub
+    _cj = scene.objects["joint_cable_slides"]
+    _kme = bpy.data.meshes.new("cable_keep")
+    _sx0, _sz0 = _stops[1][0], _stops[1][1]
+    _kme.from_pydata([((_sx0 + dx) * MM, _ybelt * MM, (_sz0 + dz) * MM) for dx, dz in ((0, 0), (0.2, 0), (0, 0.2))], [], [(0, 1, 2)])
+    _kob = bpy.data.objects.new("cable_keep", _kme); scene.collection.objects.link(_kob)
+    _kob.parent = _cj; _kob.matrix_parent_inverse = _cj.matrix_world.inverted()
+    # the red pulley turns as the belt winds: extension (m) / its radius; the slide motor's pulley and
+    # shaft follow through the motor belt (ratio = axle pulley / motor pulley pitch radius)
+    _spool = scene.objects["Body2:59"]
+    _sx, _sz = _stops[1][0], _stops[1][1]
+    _rad_m = _stops[1][2] * MM
+    # the red pulley runs on bearings on the pivot axle, so pivoting doesn't turn it (Shreyas): its spin joint
+    # sits on the chassis, on the pivot axis, and only the extension turns it
+    _sj = make_mech_joint("joint_slide_spool", (_sx, _ybelt, _sz), type="mix",
+                          axis=(0, 1, 0), terms={"joint_extend": round(-math.degrees(1.0) / _rad_m, 3)})
+    _mw = _spool.matrix_world.copy(); _spool.parent = _sj; _spool.matrix_world = _mw
+    # bearing .878 (motor end of the red pulley) is fixed, and so are both rings of parts on its faces
+    _fixed_ring = []
+    for _o in [o for o in scene.objects if o.type == "MESH" and o.parent is not None and o.parent.name == "joint_pivot"]:
+        _W = _wverts(_o.name)
+        _cc = (_W.max(0) + _W.min(0)) / 2
+        if 13.0 < math.hypot(_cc[0] - _sx, _cc[2] - _sz) < 14.5 and 242.5 < _cc[1] < 245.5 and np.ptp(_W, axis=0).max() < 9:
+            _mw = _o.matrix_world.copy(); _o.parent = None; _o.matrix_world = _mw; _fixed_ring.append(_o.name)
+    _mot = {}
+    _smb = mech.get("slide_motor_belt")
+    if _smb and "Body1:818" in scene.objects:
+        _c1m = (_wverts("Body1:818")[:, 0].max() + _wverts("Body1:818")[:, 0].min()) / 2, (_wverts("Body1:818")[:, 2].max() + _wverts("Body1:818")[:, 2].min()) / 2
+        _od1m, _od2m = _smb["pulley_od_mm"]
+        _ratio = (_od2m + 1.14) / (_od1m + 1.14)
+        _mparts2 = [n for n in _assembly("Body1:818", _c1m, extra_long=True) if scene.objects[n].parent is None]
+        _mj2 = make_mech_joint("joint_slide_motor_pulley", (_c1m[0], _ybelt, _c1m[1]), type="mix", axis=(0, 1, 0),
+                               terms={"joint_extend": round(-math.degrees(1.0) / _rad_m * _ratio, 3)})
+        for _n in _mparts2:
+            _o = scene.objects[_n]; _mw = _o.matrix_world.copy(); _o.parent = _mj2; _o.matrix_world = _mw; assigned.add(_n)
+        _mot = {"motor_parts": _mparts2, "ratio": round(_ratio, 3)}
+    mech["bearing_878_ring_fixed"] = _fixed_ring
+    mech["slide_rigging"] = {"stops": [[round(x, 1), round(z, 1), r, s, n] for x, z, r, s, n in _stops],
+                             "plane_y": round(float(_ybelt), 1), "spool_deg_per_m": round(math.degrees(1.0) / _rad_m, 1), **_mot}
+else:
+    mech["slide_rigging"] = "missing parts"
 # back to the new frame for the rest of rig_wheels.py
 info, centre = _info_new, _centre_new
 report["mechanisms"] = mech
