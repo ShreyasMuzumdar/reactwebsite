@@ -93,6 +93,8 @@ export default function RobotPage() {
   const [resetPose, setResetPose] = useState(0);
   // a real-physics demo: shown from Play demo until Reset; each demo step can change its pieces' phase
   const [sceneVis, setSceneVis] = useState(false);
+  const [demoBase, setDemoBase] = useState<[number, number, number]>([0, 0, 0]);   // where the robot drives to in the demo
+  const [fade, setFade] = useState(false);                // the scored piece fades away before the demo loops
   const [demoLoaded, setDemoLoaded] = useState(false);   // the demo's field model loads on the first Play
   const [sceneKey, setSceneKey] = useState(0);
   const [phases, setPhases] = useState<Record<string, PieceState>>({});
@@ -134,7 +136,9 @@ export default function RobotPage() {
     resetPose,
     flip: robot?.flip,
     demoSlow: demoStep !== null,
-    scene: robot?.scene ? { cfg: robot.scene, visible: sceneVis, key: sceneKey, phases } : undefined,
+    scene: robot?.scene ? { cfg: robot.scene, visible: sceneVis, fade, key: sceneKey, phases } : undefined,
+    demoBase: robot?.scene && demoStep !== null ? demoBase : undefined,
+    demoCam: robot?.scene && sceneVis ? robot.scene.camera : undefined,
     targets: Object.fromEntries(
       (robot?.controls ?? []).map((c) => [c.key, (values[c.key] ?? 0) * (c.scale ?? 1) + (c.offset ?? 0)])
     ),
@@ -403,21 +407,40 @@ export default function RobotPage() {
     if (demoStep === null || !robot) return;
     if (demoStep >= robot.demo.length) {
       // the demo loops like a video until Stop: back to the start, the game piece back on the floor
-      setValues(rest);
-      setPhases({});
-      setSceneKey((k) => k + 1);
-      setDemoStep(0);
-      return;
+      const again = () => {
+        setValues(rest);
+        setPhases({});
+        setFade(false);
+        setSceneKey((k) => k + 1);
+        setDemoStep(0);
+      };
+      if (!robot.scene) { again(); return; }
+      setFade(true);                                      // the scored piece fades out, then a new one is there
+      timer.current = window.setTimeout(again, 700);
+      return () => window.clearTimeout(timer.current);
     }
-    const { pose, hold, pieces } = robot.demo[demoStep];
+    const { pose, hold, pieces, move, dwell = 0.25 } = robot.demo[demoStep];
+    if (move) setDemoBase(move);
     setValues((v) => ({ ...v, ...(pose as Pose) } as Record<string, number>));
     if (pieces) {
       const now = performance.now();
-      setPhases((ph) => ({ ...ph, ...Object.fromEntries(Object.entries(pieces).map(([id, phase]) => [id, { phase, t0: now, dur: hold * 850 * DEMO_PACE }])) }));
+      setPhases((ph) => ({ ...ph, ...Object.fromEntries(Object.entries(pieces).map(([id, phase]) => [id, { phase, t0: now, dur: robot.scene ? hold * 1000 : hold * 850 * DEMO_PACE }])) }));
     }
     // next step once this one's time is up AND the robot has reached the pose (so a slow computer still gets
     // there before the next move), or after 3x the time at most
     const started = performance.now();
+    if (robot.scene) {
+      // planned moves end exactly, so go on as soon as everything is there (plus the step's short pause)
+      let there = 0;
+      const check = () => {
+        const now = performance.now(), waited = now - started;
+        if (waited > 120 && input.current.arrived) there ||= now; else there = 0;
+        if ((there && now - there >= dwell * 1000 && waited >= hold * 1000) || waited > 20000) setDemoStep((s) => (s === null ? null : s + 1));
+        else timer.current = window.setTimeout(check, 30);
+      };
+      timer.current = window.setTimeout(check, 30);
+      return () => window.clearTimeout(timer.current);
+    }
     const next = () => {
       const waited = performance.now() - started;
       if ((input.current.arrived && waited >= hold * 1000 * DEMO_PACE) || waited >= hold * 3000 * DEMO_PACE) setDemoStep((s) => (s === null ? null : s + 1));
@@ -503,8 +526,10 @@ export default function RobotPage() {
                   // first Play), so the game piece never arrives before the field element exists; at most 8 s
                   const t0 = performance.now();
                   const begin = () => {
-                    if (robot.scene && !input.current.sceneReady && performance.now() - t0 < 8000) { startTimer.current = window.setTimeout(begin, 100); return; }
+                    if (robot.scene && !(input.current.sceneReady && input.current.arrived) && performance.now() - t0 < 8000) { startTimer.current = window.setTimeout(begin, 100); return; }
                     setPhases({});
+                    setFade(false);
+                    setDemoBase([0, 0, 0]);
                     setSceneKey((k) => k + 1);
                     setSceneVis(true);
                     setDemoStep(0);

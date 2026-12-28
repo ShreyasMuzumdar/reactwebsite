@@ -49,6 +49,13 @@ const Robots: React.FC = () => {
       model3d: `${baseUrl}files/WatneyMKVII.usdz`,
       page3d: "watneymkvii",
       docs: `https://shreyasmuzumdar.github.io/engineering-documentation/robot-docs/watney-mkvii`,
+    },
+    {
+      name: "Watney MKVIII",
+      description: "Northeastern's 2026 rover for the University Rover Challenge (URC) and Canadian International Rover Challenge (CIRC): Watney MKVII's chassis with a new swerve drive and a new, longer six-axis arm.",
+      image: `${baseUrl}files/WatneyMKVIII.png`,
+      page3d: "watneymkviii",
+      docs: `https://shreyasmuzumdar.github.io/engineering-documentation/robot-docs/watney-mkviii`,
     }
   ];
 
@@ -92,7 +99,7 @@ const Robots: React.FC = () => {
           Robots
         </h2>
 
-        <h3 className="robots-subsection-title">Rover — Watney MKVII (URC / CIRC)</h3>
+        <h3 className="robots-subsection-title">Rovers — Watney (URC / CIRC)</h3>
         <div className={`robots-grid ${roverProjects.length === 1 ? 'single-card' : ''}`}>
           {roverProjects.map((robot, index) => (
             <RobotCard key={index} robot={robot} show3d={true} />
@@ -104,16 +111,6 @@ const Robots: React.FC = () => {
           {ftcRobots.map((robot, index) => (
             <RobotCard key={index} robot={robot} show3d={true} />
           ))}
-        </div>
-
-        <div className="ar-info">
-          <div className="ar-notice">
-            <span className="ar-icon">📱</span>
-            <p>
-              <strong>AR Experience:</strong> Click "View in AR" on iOS devices to see these robots in augmented reality. 
-              Place them in your real environment and interact with 3D models!
-            </p>
-          </div>
         </div>
       </div>
     </section>

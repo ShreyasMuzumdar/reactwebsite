@@ -1,0 +1,268 @@
+{
+  "_note": "Map for scripts/urdf_to_glb.mjs: Watney MKVIII (2026 rover), built by build-watney-mkviii.ps1 from rover-urdf-viewer tools/build_mkviii.py. Same joint names as MKVII; joint names must match the controls in src/robot/robots.ts.",
+  "name": "WatneyMKVIII",
+  "frame": {
+    "front": "-y",
+    "left": "+x",
+    "up": "+z"
+  },
+  "finish": {
+    "grey": {
+      "roughness": 0.42,
+      "metalness": 0.65
+    },
+    "chassis": {
+      "roughness": 0.45,
+      "metalness": 0.15
+    },
+    "carbon": {
+      "roughness": 0.45,
+      "metalness": 0.1
+    },
+    "black": {
+      "roughness": 0.78,
+      "metalness": 0.05
+    },
+    "tread": {
+      "roughness": 0.85,
+      "metalness": 0
+    },
+    "white": {
+      "roughness": 0.5,
+      "metalness": 0.3
+    },
+    "deck_panel": {
+      "roughness": 0.3,
+      "metalness": 0
+    },
+    "side_panel": {
+      "roughness": 0.3,
+      "metalness": 0
+    },
+    "alu": {
+      "roughness": 0.22,
+      "metalness": 0.85
+    },
+    "motor": {
+      "roughness": 0.38,
+      "metalness": 0.6
+    },
+    "bolt": {
+      "roughness": 0.3,
+      "metalness": 0.9
+    },
+    "casing": {
+      "roughness": 0.7,
+      "metalness": 0
+    },
+    "cam": {
+      "roughness": 0.55,
+      "metalness": 0.2
+    },
+    "belt": {
+      "roughness": 0.95,
+      "metalness": 0
+    },
+    "cream": {
+      "roughness": 0.6,
+      "metalness": 0
+    },
+    "orange": {
+      "roughness": 0.32,
+      "metalness": 0.6
+    },
+    "deck_clear": {
+      "roughness": 0.08,
+      "metalness": 0
+    }
+  },
+  "joints": {
+    "ax1-turret": {
+      "name": "joint_turret"
+    },
+    "ax2-shoulder": {
+      "name": "joint_shoulder"
+    },
+    "ax3-elbow": {
+      "name": "joint_elbow"
+    },
+    "ax4-elbow-roll": {
+      "name": "joint_forearm_roll"
+    },
+    "ax5-wrist-pitch": {
+      "name": "joint_wrist_pitch"
+    },
+    "ax6-wrist-roll": {
+      "name": "joint_wrist_roll"
+    },
+    "ax7-claw": {
+      "name": "joint_claw"
+    },
+    "ax7-claw-mirror": {
+      "name": "joint_claw_mirror"
+    },
+    "left_rocker_joint": {
+      "name": "joint_rocker"
+    },
+    "right_rocker_joint": {
+      "name": "joint_rocker_right"
+    },
+    "differential_joint": {
+      "name": "joint_differential"
+    },
+    "front_left_steer_joint": {
+      "name": "joint_steer_fl",
+      "type": "steer"
+    },
+    "front_right_steer_joint": {
+      "name": "joint_steer_fr",
+      "type": "steer"
+    },
+    "rear_left_steer_joint": {
+      "name": "joint_steer_rl",
+      "type": "steer"
+    },
+    "rear_right_steer_joint": {
+      "name": "joint_steer_rr",
+      "type": "steer"
+    },
+    "front_left_wheel_joint": {
+      "name": "joint_wheel_fl",
+      "type": "swerve"
+    },
+    "front_right_wheel_joint": {
+      "name": "joint_wheel_fr",
+      "type": "swerve"
+    },
+    "rear_left_wheel_joint": {
+      "name": "joint_wheel_rl",
+      "type": "swerve"
+    },
+    "rear_right_wheel_joint": {
+      "name": "joint_wheel_rr",
+      "type": "swerve"
+    }
+  },
+  "_zed": "Website only: the ZED 2i in its mount, same chassis and front-face mounting points as MKVII (see WatneyMKVII_urdf.json).",
+  "colors": {
+    "zed": [
+      0.16,
+      0.16,
+      0.17,
+      1
+    ],
+    "lens": [
+      0.05,
+      0.07,
+      0.12,
+      1
+    ],
+    "cream": [
+      0.86,
+      0.86,
+      0.83,
+      1
+    ],
+    "alu": [
+      0.83,
+      0.84,
+      0.86,
+      1
+    ],
+    "bolt": [
+      0.36,
+      0.37,
+      0.39,
+      1
+    ],
+    "motor": [
+      0.13,
+      0.133,
+      0.142,
+      1
+    ],
+    "black": [
+      0.075,
+      0.075,
+      0.08,
+      1
+    ],
+    "belt": [
+      0.03,
+      0.03,
+      0.03,
+      1
+    ],
+    "orange": [
+      0.86,
+      0.26,
+      0.06,
+      1
+    ]
+  },
+  "drop": {
+    "chassis_base": [
+      [
+        -0.095,
+        -0.122,
+        -0.197
+      ],
+      [
+        0.095,
+        -0.07,
+        -0.127
+      ]
+    ]
+  },
+  "extras": [
+    {
+      "link": "chassis_base",
+      "file": "../../cad/WatneyMKVII/zed_mount.STL",
+      "xyz": [
+        -0.0955,
+        -0.079,
+        -0.1972
+      ],
+      "rpy": [
+        1.5707963268,
+        0,
+        0
+      ],
+      "scale": 0.001,
+      "material": "black"
+    },
+    {
+      "link": "chassis_base",
+      "file": "../../cad/WatneyMKVII/zed2i.STL",
+      "xyz": [
+        0.00895,
+        -0.0713,
+        -0.1596
+      ],
+      "rpy": [
+        0,
+        0,
+        0
+      ],
+      "scale": 0.001,
+      "material": "zed"
+    },
+    {
+      "link": "chassis_base",
+      "file": "../../cad/WatneyMKVII/zed2i_lenses.STL",
+      "xyz": [
+        0.00895,
+        -0.0713,
+        -0.1596
+      ],
+      "rpy": [
+        0,
+        0,
+        0
+      ],
+      "scale": 0.001,
+      "material": "lens"
+    }
+  ],
+  "_colors": "Website colours (override the URDF): picked from the photos and spaced apart so neighbouring parts read separately."
+}

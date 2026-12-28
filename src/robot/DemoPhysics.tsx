@@ -103,7 +103,7 @@ function JunctionModel({ j, bodyRef, viewRef }: {
   return (
     <RigidBody ref={bodyRef} type="fixed" colliders={false} position={[0, -10, 0]}>
       <CuboidCollider args={[bw / 2, bh / 2, bd / 2]} position={[0, bh / 2, 0]} friction={0.7} />
-      <CylinderCollider args={[poleLen / 2, j.poleRadius]} position={[0, bh + poleLen / 2, 0]} friction={0.3} />
+      <CylinderCollider args={[poleLen / 2, j.poleRadius]} position={[0, bh + poleLen / 2, 0]} friction={0} />
       <group ref={viewRef} visible={false}>
         <mesh position={[0, bh / 2, 0]} castShadow receiveShadow>
           <boxGeometry args={[bw, bh, bd]} />
@@ -134,7 +134,12 @@ function DemoWorld({ input, rootRef, pieces }: { input: MutableRefObject<RigInpu
   const pieceBodies = useRef<Record<string, RapierRigidBody | null>>({});
   const pieceViews = useRef<Record<string, THREE.Group | null>>({});
   const placedKey = useRef(-1);
-  const placed = useRef(new THREE.Matrix4());
+  const placed = useRef(new THREE.Matrix4());        // the robot's frame at its start,
+  const atPick = useRef(new THREE.Matrix4());        // where it picks the piece up,
+  const atScore = useRef(new THREE.Matrix4());       // and where it scores
+  const opacity = useRef({ piece: 0, field: 0 });
+  const stackViews = useRef<Record<string, THREE.Group | null>>({});
+  const ghosts = useRef<Record<string, THREE.Mesh | null>>({});
   const dynamic = useRef<Record<string, boolean>>({});
   const aimed = useRef<Record<string, boolean>>({});
   const aimTmp = useMemo(() => ({ local: new THREE.Vector3(), target: new THREE.Vector3(), inv: new THREE.Matrix4(), m: new THREE.Matrix4(), q: new THREE.Quaternion(), q2: new THREE.Quaternion() }), []);
@@ -146,7 +151,7 @@ function DemoWorld({ input, rootRef, pieces }: { input: MutableRefObject<RigInpu
   const solids = useRef<Record<string, { node: THREE.Object3D; tris: [Float32Array, Uint32Array] }>>({});
   const holds = useRef<Record<string, { node: THREE.Object3D; holdInNode: THREE.Matrix4; q0: THREE.Quaternion }>>({});
   const released = useRef<Record<string, boolean>>({});
-  const blend = useRef<Record<string, { phase: string; from: THREE.Vector3; t0: number }>>({});
+  const blend = useRef<Record<string, { phase: string; from: THREE.Vector3; q: THREE.Quaternion; t0: number }>>({});
   const armed = useRef<Record<string, boolean>>({});
   const lastHeld = useRef<Record<string, { p: THREE.Vector3; t: number }>>({});
   const findNode = (name: string) => {
@@ -173,7 +178,7 @@ function DemoWorld({ input, rootRef, pieces }: { input: MutableRefObject<RigInpu
     }
     for (const p of pieces) {
       for (const [name, cr] of Object.entries(p.carriers ?? {})) {
-        const key = `:${name}`;
+        const key = `${p.id}:${name}`;
         if (holds.current[key]) continue;
         const node = findNode(cr.node);
         if (!node) return false;
@@ -206,9 +211,9 @@ function DemoWorld({ input, rootRef, pieces }: { input: MutableRefObject<RigInpu
       if (!b || !dynamic.current[p.id] || aimed.current[p.id]) continue;
       const tr = b.translation();
       const lv = b.linvel();
-      const local = aimTmp.local.set(tr.x, tr.y, tr.z).applyMatrix4(aimTmp.inv.copy(placed.current).invert());
+      const local = aimTmp.local.set(tr.x, tr.y, tr.z).applyMatrix4(aimTmp.inv.copy(atScore.current).invert());
       if (local.getComponent(aim.axis) <= aim.beyond || lv.y >= 0) continue;
-      const T = aimTmp.target.set(...aim.target).applyMatrix4(placed.current);
+      const T = aimTmp.target.set(...aim.target).applyMatrix4(atScore.current);
       const disc = lv.y * lv.y + 2 * 9.81 * (tr.y - T.y);
       if (disc > 0 && tr.y > T.y) {
         const time = (lv.y + Math.sqrt(disc)) / 9.81;            // until it's down at the target's height
@@ -224,7 +229,7 @@ function DemoWorld({ input, rootRef, pieces }: { input: MutableRefObject<RigInpu
     const root = rootRef.current;
     if (!sc || !root) return;
     if (!carriersReady) {
-      if (prepare()) setCarriersReady(true);
+      if (input.current.arrived && prepare()) setCarriersReady(true);      // seats are measured with the robot at rest
       return;
     }
     input.current.sceneReady = true;      // the field model is loaded (this runs inside its Suspense) and the solids are known
@@ -241,15 +246,37 @@ function DemoWorld({ input, rootRef, pieces }: { input: MutableRefObject<RigInpu
       if (!ps) poses.current[name] = { p0: t.p.clone(), q0: t.q.clone(), p1: t.p.clone(), q1: t.q.clone() };
       else { ps.p0.copy(ps.p1); ps.q0.copy(ps.q1); ps.p1.copy(t.p); ps.q1.copy(t.q); }
     }
-    if (!sc.visible) return;
+    for (const g of Object.values(stackViews.current)) if (g) g.visible = sc.visible;
+    if (!sc.visible) { opacity.current = { piece: 0, field: 0 }; return; }
+    // the field element fades in once; each piece fades in when a loop starts and out when it ends
+    const op = opacity.current, k = Math.min(delta, 0.05) / 0.5;
+    if (placedKey.current !== sc.key) op.piece = 0;
+    op.field = Math.min(1, op.field + k);
+    op.piece = Math.max(0, Math.min(1, op.piece + (sc.fade ? -k : k)));
+    const see = (g: THREE.Object3D | null, o: number) => g?.traverse((x) => {
+      const mesh = x as THREE.Mesh;
+      if (!mesh.isMesh) return;
+      for (const m of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) {
+        m.userData.full ??= { opacity: m.opacity, transparent: m.transparent };
+        if (m.transparent !== (o < 1 || m.userData.full.transparent)) { m.transparent = o < 1 || m.userData.full.transparent; m.needsUpdate = true; }
+        m.opacity = m.userData.full.opacity * o;
+      }
+    });
+    see(fieldView.current, op.field);
+    for (const g of Object.values(stackViews.current)) see(g, op.field);
+    for (const p of pieces) see(pieceViews.current[p.id], op.piece);
     // a new demo: place the floor, the field element and the pieces where the robot is now
     if (placedKey.current !== sc.key) {
       placedKey.current = sc.key;
       placed.current.copy(root.matrixWorld);
+      const from = ([x, z, yaw]: [number, number, number]) => new THREE.Matrix4().makeTranslation(x, 0, z)
+        .multiply(new THREE.Matrix4().makeRotationY(THREE.MathUtils.degToRad(yaw))).multiply(placed.current);
+      atPick.current.copy(from(cfg.pick ?? [0, 0, 0]));
+      atScore.current.copy(from(cfg.score ?? [0, 0, 0]));
       t.p.set(0, cfg.floor, 0).applyMatrix4(placed.current);
       floorBody.current?.setTranslation({ x: t.p.x, y: t.p.y - 0.05, z: t.p.z }, true);
       const fAt = cfg.field?.at ?? cfg.junction?.at ?? [0, -10, 0];
-      t.m.copy(placed.current).multiply(new THREE.Matrix4().makeTranslation(...fAt))
+      t.m.copy(atScore.current).multiply(new THREE.Matrix4().makeTranslation(...fAt))
         .multiply(new THREE.Matrix4().makeRotationY(THREE.MathUtils.degToRad(cfg.field?.yaw ?? 0)));
       t.m.decompose(t.p, t.q, t.s);
       fieldBody.current?.setTranslation(t.p, true);
@@ -258,10 +285,12 @@ function DemoWorld({ input, rootRef, pieces }: { input: MutableRefObject<RigInpu
         const b = pieceBodies.current[p.id];
         if (!b) continue;
         b.setBodyType(2, true);                // kinematic (position based) until it's handed to the physics
-        t.p.set(...p.start).applyMatrix4(placed.current);
+        t.p.set(...p.start).applyMatrix4(atPick.current);
         b.setTranslation(t.p, true);          // straight to its start (no travelling there through the floor)
         b.setLinvel({ x: 0, y: 0, z: 0 }, true);
         b.setAngvel({ x: 0, y: 0, z: 0 }, true);
+        pieceViews.current[p.id]?.position.copy(t.p);
+        stackViews.current[p.id]?.position.copy(t.p);
         dynamic.current[p.id] = false;
         aimed.current[p.id] = false;
         released.current[p.id] = false;
@@ -271,19 +300,33 @@ function DemoWorld({ input, rootRef, pieces }: { input: MutableRefObject<RigInpu
       }
     }
     const now = performance.now();
+    // move a carried piece: its body for the physics, and its picture exactly where the robot has it this frame (the
+    // physics ticks slightly out of step with the robot, which would show as a shimmer)
+    const carryTo = (id: string, b: RapierRigidBody, at: THREE.Vector3, q: THREE.Quaternion) => {
+      b.setNextKinematicTranslation(at);
+      b.setNextKinematicRotation(q);
+      pieceViews.current[id]?.position.copy(at);
+      pieceViews.current[id]?.quaternion.copy(q);
+    };
     for (const p of pieces) {
       const b = pieceBodies.current[p.id];
       const c = holds.current[p.id];
       if (!b || !c) continue;
       const st = sc.phases[p.id];
       const phase = st?.phase ?? 'floor';
+      const ghost = ghosts.current[p.id];
+      if (ghost) ghost.visible = phase !== 'floor' && !released.current[p.id];
       // the point where the carrier holds it now (follows the joints exactly) and how far the carrier has turned
       const held = new THREE.Vector3(...p.hold.at).applyMatrix4(c.holdInNode).applyMatrix4(c.node.matrixWorld);
       // a change of phase while carried blends smoothly from where it was to its new carrier (e.g. claw -> depositor)
       if (!blend.current[p.id] || blend.current[p.id].phase !== phase) {
-        const tr = b.translation();
-        blend.current[p.id] = { phase, from: new THREE.Vector3(tr.x, tr.y, tr.z), t0: now };
+        const v = pieceViews.current[p.id];
+        blend.current[p.id] = { phase, from: v?.position.clone() ?? new THREE.Vector3(), q: v?.quaternion.clone() ?? new THREE.Quaternion(), t0: now };
       }
+      const turnTo = (to: THREE.Quaternion) => {
+        const k = Math.min(1, (now - blend.current[p.id].t0) / 600);
+        return blend.current[p.id].q.clone().slerp(to, k * k * (3 - 2 * k));
+      };
       const blendTo = (to: THREE.Vector3) => {
         const k = Math.min(1, (now - blend.current[p.id].t0) / 600);      // a gentle hand-over between carriers
         return blend.current[p.id].from.clone().lerp(to, k * k * (3 - 2 * k));
@@ -294,59 +337,58 @@ function DemoWorld({ input, rootRef, pieces }: { input: MutableRefObject<RigInpu
         const cr = p.carriers?.[name];
         if (!cc || !cr) continue;
         const pt = new THREE.Vector3(...cr.at).applyMatrix4(cc.holdInNode).applyMatrix4(cc.node.matrixWorld);
-        b.setNextKinematicTranslation(blendTo(pt));
-        b.setNextKinematicRotation(t.q2.setFromRotationMatrix(t.m.extractRotation(cc.node.matrixWorld)).multiply(new THREE.Quaternion().copy(cc.q0).invert()).multiply(restOf({ ...p, tilt: cr.tilt ?? p.tilt })));
+        carryTo(p.id, b, blendTo(pt), turnTo(t.q2.setFromRotationMatrix(t.m.extractRotation(cc.node.matrixWorld)).multiply(new THREE.Quaternion().copy(cc.q0).invert()).multiply(restOf({ ...p, tilt: cr.tilt ?? p.tilt }))));
         continue;
       }
       if (phase === 'physics') {
-        if (released.current[p.id]) continue;               // in full physics: hands off
+        if (released.current[p.id]) {                       // in full physics: hands off, just draw it
+          const tr = b.translation(), r = b.rotation(), v = pieceViews.current[p.id];
+          v?.position.set(tr.x, tr.y, tr.z);
+          v?.quaternion.set(r.x, r.y, r.z, r.w);
+          continue;
+        }
         t.rootInv.copy(root.matrixWorld).invert();
         t.q.setFromRotationMatrix(t.m.multiplyMatrices(t.rootInv, c.node.matrixWorld)).multiply(new THREE.Quaternion().copy(c.q0).invert());
         const deg = THREE.MathUtils.radToDeg(2 * Math.acos(Math.min(1, Math.abs(t.q.w))));
         const prev = lastHeld.current[p.id];
         // let go when the carrier has turned far enough, or when its release control comes on (e.g. wheels out)
         const rel = cfg.release;
-        if (rel.control && (input.current.targets[rel.control] ?? 0) > 0.5) armed.current[p.id] = true;
-        const there = !rel.at || held.clone().applyMatrix4(t.m.copy(placed.current).invert()).getComponent(rel.at.axis) > rel.at.beyond;
-        const go = (rel.control ? armed.current[p.id] : deg >= (rel.deg ?? 180)) && there;
+        if (rel.control && (input.current.targets[rel.control] ?? 0) > (rel.above ?? 0.5)) armed.current[p.id] = true;
+        const there = !rel.at || held.clone().applyMatrix4(t.m.copy(root.matrixWorld).invert()).getComponent(rel.at.axis) > rel.at.beyond;
+        const go = (rel.control ? armed.current[p.id] : deg >= (rel.deg ?? 180)) && there && (!rel.still || !!input.current.arrived) && now - blend.current[p.id].t0 >= 600;      // not halfway through a hand-over
         if (go) {
           // let go: the carrier's own motion at this moment, plus a slide out of its opening; then it's physics
           const v = cfg.release.inherit !== false && prev && now > prev.t ? held.clone().sub(prev.p).divideScalar((now - prev.t) / 1000) : new THREE.Vector3();
           const push = new THREE.Vector3(...cfg.release.push);
           if (cfg.release.pushFrame === 'carrier') push.applyQuaternion(t.q);      // in the carrier's own (turned) frame
-          v.add(push.applyQuaternion(new THREE.Quaternion().setFromRotationMatrix(t.m.extractRotation(placed.current))));
+          v.add(push.applyQuaternion(new THREE.Quaternion().setFromRotationMatrix(t.m.extractRotation(root.matrixWorld))));
           b.setTranslation(held, true);
           b.setBodyType(0, true);
           b.setLinvel({ x: v.x, y: v.y, z: v.z }, true);
-          b.setAngvel({ x: -4, y: 0, z: 1.5 }, true);
+          b.setAngvel({ x: 0, y: 0, z: 0 }, true);           // any tumbling comes from what it hits
           dynamic.current[p.id] = true;
           released.current[p.id] = true;
           continue;
         }
         // riding in the carrier: exactly where it holds it (blending in after a hand-over), turned with it
-        b.setNextKinematicTranslation(blendTo(held));
         // square to the robot at rest, turned by however much the carrier has turned since: node now x (node at rest)^-1
-        b.setNextKinematicRotation(t.q2.setFromRotationMatrix(t.m.extractRotation(c.node.matrixWorld)).multiply(new THREE.Quaternion().copy(c.q0).invert()).multiply(restOf(p)));
+        carryTo(p.id, b, blendTo(held), turnTo(t.q2.setFromRotationMatrix(t.m.extractRotation(c.node.matrixWorld)).multiply(new THREE.Quaternion().copy(c.q0).invert()).multiply(restOf(p))));
         lastHeld.current[p.id] = { p: held.clone(), t: now };
         continue;
       }
-      const start = new THREE.Vector3(...p.start).applyMatrix4(placed.current);
+      const start = new THREE.Vector3(...p.start).applyMatrix4(atPick.current);
       let target = start;
-      let spin = 0;
       let tiltBlend = 0;
       if (phase === 'intake') {
         const u = Math.min(1, Math.max(0, (now - st.t0) / Math.max(1, st.dur)));
         const e = u * u * u * (u * (u * 6 - 15) + 10);
         const curve = new THREE.CatmullRomCurve3(
-          [start, ...p.path.map((w) => new THREE.Vector3(...w).applyMatrix4(placed.current)), held], false, 'centripetal');
+          [start, ...p.path.map((w) => new THREE.Vector3(...w).applyMatrix4(root.matrixWorld)), held], false, 'centripetal');
         target = curve.getPointAt(e);
-        spin = -e * Math.PI * 2;            // a full roll, so it arrives in its resting orientation (no jump at the hand-over)
         tiltBlend = e;
       }
-      b.setNextKinematicTranslation(target);
-      t.q.setFromRotationMatrix(t.m.extractRotation(placed.current)).multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(spin, 0, 0)))
-        .multiply(new THREE.Quaternion().slerp(restOf(p), tiltBlend));
-      b.setNextKinematicRotation(t.q);
+      t.q.setFromRotationMatrix(t.m.extractRotation(atPick.current)).multiply(new THREE.Quaternion().slerp(restOf(p), tiltBlend));
+      carryTo(p.id, b, target, t.q);
     }
   });
 
@@ -376,21 +418,43 @@ function DemoWorld({ input, rootRef, pieces }: { input: MutableRefObject<RigInpu
             : p.shape === 'sample'
               ? <CuboidCollider args={SAMPLE_HALF} mass={p.mass} friction={0.5} restitution={0.05} />
             : p.shape === 'cone'
-              ? CONE_WEDGES.map((w, i) => <ConvexHullCollider key={i} args={[w]} mass={p.mass / CONE_WEDGES.length} friction={0.4} restitution={0.02} />)
+              ? CONE_WEDGES.map((w, i) => <ConvexHullCollider key={i} args={[w]} mass={p.mass / CONE_WEDGES.length} friction={0.12} restitution={0.02} />)
             : p.shape === 'hex'
               ? <ConvexHullCollider args={[HEX_POINTS]} mass={p.mass} friction={0.5} restitution={0.02} />
               : <CuboidCollider args={[HALF_BOX, HALF_BOX, HALF_BOX]} mass={p.mass} friction={0.4} restitution={0.02} />}
-          <group ref={(g) => { pieceViews.current[p.id] = g; }} visible={false}>
-            <mesh castShadow>
-              {p.shape === 'ball' ? <sphereGeometry args={[BALL_R, 24, 16]} />
-                : p.shape === 'sample' ? <boxGeometry args={[SAMPLE_HALF[0] * 2, SAMPLE_HALF[1] * 2, SAMPLE_HALF[2] * 2]} />
-                : p.shape === 'cone' ? <latheGeometry args={[CONE_PROFILE, 32]} />
-                : p.shape === 'hex' ? <cylinderGeometry args={[HEX_R, HEX_R, HEX_H, 6, 1, false, Math.PI / 3]} />
-                : <boxGeometry args={[HALF_BOX * 2, HALF_BOX * 2, HALF_BOX * 2]} />}
-              <meshStandardMaterial color={p.color ?? (p.shape === 'ball' || p.shape === 'hex' ? '#f2f2f2' : '#d9862f')} roughness={0.7} side={p.shape === 'cone' ? THREE.DoubleSide : THREE.FrontSide} />
-            </mesh>
-          </group>
         </RigidBody>
+      ))}
+      {pieces.map((p) => p.stack && (
+        <group key={`stack-${p.id}`} ref={(g) => { stackViews.current[p.id] = g; }} visible={false}>
+          {Array.from({ length: p.stack.count }, (_, i) => (
+            <mesh key={i} position={[0, -(i + 1) * p.stack!.pitch, 0]} castShadow>
+              <latheGeometry args={[CONE_PROFILE, 32]} />
+              <meshStandardMaterial color={p.color} roughness={0.7} side={THREE.DoubleSide} />
+            </mesh>
+          ))}
+        </group>
+      ))}
+      {pieces.map((p) => (
+        <group key={p.id} ref={(g) => { pieceViews.current[p.id] = g; }} visible={false}>
+          <mesh castShadow>
+            {p.shape === 'ball' ? <sphereGeometry args={[BALL_R, 24, 16]} />
+              : p.shape === 'sample' ? <boxGeometry args={[SAMPLE_HALF[0] * 2, SAMPLE_HALF[1] * 2, SAMPLE_HALF[2] * 2]} />
+              : p.shape === 'cone' ? <latheGeometry args={[CONE_PROFILE, 32]} />
+              : p.shape === 'hex' ? <cylinderGeometry args={[HEX_R, HEX_R, HEX_H, 6, 1, false, Math.PI / 3]} />
+              : <boxGeometry args={[HALF_BOX * 2, HALF_BOX * 2, HALF_BOX * 2]} />}
+            <meshStandardMaterial color={p.color ?? (p.shape === 'ball' || p.shape === 'hex' ? '#f2f2f2' : '#d9862f')} roughness={0.7} side={p.shape === 'cone' ? THREE.DoubleSide : THREE.FrontSide} />
+          </mesh>
+          {p.ghost && (
+            <mesh ref={(g) => { ghosts.current[p.id] = g; }} renderOrder={10}>
+            {p.shape === 'ball' ? <sphereGeometry args={[BALL_R, 24, 16]} />
+              : p.shape === 'sample' ? <boxGeometry args={[SAMPLE_HALF[0] * 2, SAMPLE_HALF[1] * 2, SAMPLE_HALF[2] * 2]} />
+              : p.shape === 'cone' ? <latheGeometry args={[CONE_PROFILE, 32]} />
+              : p.shape === 'hex' ? <cylinderGeometry args={[HEX_R, HEX_R, HEX_H, 6, 1, false, Math.PI / 3]} />
+              : <boxGeometry args={[HALF_BOX * 2, HALF_BOX * 2, HALF_BOX * 2]} />}
+              <meshBasicMaterial color={p.color} transparent opacity={0.8} depthTest={false} depthWrite={false} />
+            </mesh>
+          )}
+        </group>
       ))}
     </>
   );

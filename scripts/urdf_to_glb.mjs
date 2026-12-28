@@ -51,7 +51,9 @@ const stlLoader = new STLLoader();
 const stlCache = new Map();
 function loadStl(filename) {
   const rel = filename.replace(/^package:\/\/[^/]+\//, '').replace(/^file:\/\//, '');
-  const full = path.isAbsolute(rel) ? rel : path.join(urdfDir, rel);
+  // package:// paths are relative to the package root: next to the URDF (standalone copy) or one level up (urdf/ folder)
+  let full = path.isAbsolute(rel) ? rel : path.join(urdfDir, rel);
+  if (!fs.existsSync(full) && !path.isAbsolute(rel)) full = path.join(path.dirname(urdfDir), rel);
   if (!stlCache.has(full)) {
     const buf = fs.readFileSync(full);
     const geo = stlLoader.parse(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength));

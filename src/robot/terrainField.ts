@@ -1,10 +1,10 @@
 /**
- * Rocky ground for robots that drive outdoors (a rover): gently rolling soil with rocks and the odd boulder scattered
- * over it. terrainHeight() is the one source of truth: the ground mesh and rocks are built from it, and the rover's
+ * Sahara dunes for robots that drive outdoors (a rover): wind-shaped sand with rocks and the odd boulder scattered over
+ * it. terrainHeight() is the one source of truth: the ground mesh and rocks are built from it, and the rover's
  * suspension samples it under each wheel, so the wheels ride on exactly what is drawn. Metres, glTF frame (y up).
  */
 
-export const SIZE = 30;          // ground patch, m (square, centred on the start)
+export const SIZE = 30;          // the rocky patch, m (square, centred on the start)
 const CELL = 0.85;        // one rock at most per cell
 export const SEED = 20261225;
 
@@ -20,12 +20,30 @@ export function valueNoise(x: number, y: number) {
   return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v;
 }
 
-/** The soil surface without rocks: broad gentle hills (about +-0.3 m over 6-8 m), swells, smaller bumps, fine roughness. */
+/** Which way the wind blows (unit x, z): the dunes line up across it. */
+const WIND: [number, number] = [0.777, -0.629];
+const ramp = (a: number, b: number, v: number) => smooth(Math.min(1, Math.max(0, (v - a) / (b - a))));
+
+/** One train of dunes: a long windward slope up to a sharp crest, then a steep slip face, with wandering crest lines. */
+function dunes(s: number, t: number, length: number, height: number, k: number) {
+  const phase = s / length
+    + 1.25 * (valueNoise(t / (length * 1.25) + k, s / (length * 2.4) + k) - 0.5)
+    + 0.22 * (valueNoise(t / (length * 0.38) + 2 * k, s / length + k) - 0.5);
+  const p = phase - Math.floor(phase), crest = 0.74;
+  const u = p / crest;
+  const shape = p < crest ? 0.5 * u + 0.5 * u * u * (3 - 2 * u) : Math.pow((1 - p) / (1 - crest), 1.08);
+  return height * (0.35 + 0.95 * valueNoise(t / (length * 1.5) + 3 * k, s / (length * 1.7) + k)) * shape;
+}
+
+/** The sand without rocks: gentle near the start so a rover can drive, then small dunes, then big ones (about 10 m). */
 export function groundHeight(x: number, z: number) {
-  return 0.6 * (valueNoise(x / 7.5 + 31.7, z / 7.5 + 23.3) - 0.5)
+  const r = Math.hypot(x, z), s = x * WIND[0] + z * WIND[1], t = -x * WIND[1] + z * WIND[0];
+  let h = 0.6 * (valueNoise(x / 7.5 + 31.7, z / 7.5 + 23.3) - 0.5)
     + 0.24 * (valueNoise(x / 3.4 + 11.3, z / 3.4 + 7.1) - 0.5)
-    + 0.07 * (valueNoise(x / 1.15 + 3.7, z / 1.15 + 19.2) - 0.5)
-    + 0.016 * (valueNoise(x / 0.33 + 5.5, z / 0.33 + 1.9) - 0.5);
+    + 0.05 * (valueNoise(x / 1.15 + 3.7, z / 1.15 + 19.2) - 0.5);
+  if (r > 5) h += ramp(5, 17, r) * dunes(s, t, 15, 1.5, 5.3);
+  if (r > 16) h += ramp(16, 60, r) * dunes(s, t, 60, 11, 11.9);
+  return h;
 }
 
 export type Rock = { x: number; z: number; rx: number; rz: number; h: number; c: number; s: number; base: number; variant: number; tint: number };
