@@ -173,6 +173,22 @@
   transition: box-shadow 0.2s ease, opacity 0.2s ease;
 }
 
+.robot-loading-dot {
+  display: inline-block;
+  width: 0.8em;
+  height: 0.8em;
+  margin-right: 0.5em;
+  vertical-align: -0.08em;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: robot-loading-spin 0.8s linear infinite;
+}
+
+@keyframes robot-loading-spin {
+  to { transform: rotate(360deg); }
+}
+
 .robot-buttons button.secondary {
   background: transparent;
   color: var(--accent-primary);

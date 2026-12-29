@@ -95,6 +95,7 @@ export default function RobotPage() {
   const [sceneVis, setSceneVis] = useState(false);
   const [demoBase, setDemoBase] = useState<[number, number, number]>([0, 0, 0]);   // where the robot drives to in the demo
   const [fade, setFade] = useState(false);                // the scored piece fades away before the demo loops
+  const [demoLoading, setDemoLoading] = useState(false);  // Play was pressed and the demo is still getting ready
   const [demoLoaded, setDemoLoaded] = useState(false);   // the demo's field model loads on the first Play
   const [sceneKey, setSceneKey] = useState(0);
   const [phases, setPhases] = useState<Record<string, PieceState>>({});
@@ -153,6 +154,7 @@ export default function RobotPage() {
     window.clearTimeout(timer.current);
     window.clearTimeout(startTimer.current);
     setDemoStep(null);
+    setDemoLoading(false);
     setSceneVis(false);
   }, []);
 
@@ -515,18 +517,21 @@ export default function RobotPage() {
               <button
                 type="button"
                 disabled={!ready}
+                aria-busy={demoLoading}
                 onClick={() => {
-                  if (demoStep !== null) { resetAll(); return; }   // Stop demo: the robot fully resets
+                  if (demoStep !== null || demoLoading) { resetAll(); return; }   // Stop demo (or cancel while loading): the robot fully resets
                   // Play demo: fully reset the robot first, then start once the reset has taken effect (the demo's
                   // scene is placed where the robot is when it starts, so that must be the start position)
                   resetAll();
                   setDemoLoaded(true);
+                  setDemoLoading(true);
                   window.clearTimeout(startTimer.current);
                   // start once the reset has taken effect and the demo's scene is loaded (its model downloads on the
-                  // first Play), so the game piece never arrives before the field element exists; at most 8 s
+                  // first Play), so the game piece never arrives before the field element exists; at most a minute
                   const t0 = performance.now();
                   const begin = () => {
-                    if (robot.scene && !(input.current.sceneReady && input.current.arrived) && performance.now() - t0 < 8000) { startTimer.current = window.setTimeout(begin, 100); return; }
+                    if (robot.scene && !(input.current.sceneReady && input.current.arrived) && performance.now() - t0 < 60000) { startTimer.current = window.setTimeout(begin, 100); return; }
+                    setDemoLoading(false);
                     setPhases({});
                     setFade(false);
                     setDemoBase([0, 0, 0]);
@@ -537,7 +542,7 @@ export default function RobotPage() {
                   startTimer.current = window.setTimeout(begin, 150);
                 }}
               >
-                {demoStep === null ? '▶ Play demo' : '■ Stop demo'}
+                {demoLoading ? <><span className="robot-loading-dot" aria-hidden="true" />Loading…</> : demoStep === null ? '▶ Play demo' : '■ Stop demo'}
               </button>
             )}
             <button type="button" className="secondary" disabled={!ready} onClick={resetAll}>
