@@ -258,7 +258,7 @@ export const robots: Record<string, RobotInfo> = {
     controls: [
       { key: 'joint_pivot', label: 'Slide pivot', min: 0, max: 70, step: 1, unit: '°',
         hint: 'Slides swing up on the pivot shaft' },
-      { key: 'joint_extend', label: 'Slide extension', min: 0, max: 100, step: 1, unit: '%', scale: 0.01035,
+      { key: 'joint_extend', label: 'Slide extension', min: 0, max: 100, step: 1, unit: '%', scale: 0.0084,                 // 840 mm: the belt's length allows no more
         hint: 'Three Misumi SAR330 slides in cascade, 1035 mm total' },
       { key: 'joint_wrist_pitch', label: 'Wrist pitch', min: -90, max: 90, step: 1, unit: '°',
         hint: 'Differential: both bevel gears turn the same way' },
@@ -270,13 +270,13 @@ export const robots: Record<string, RobotInfo> = {
     // the real driver controls: one button brings the slides up to the high basket, one opens the claw, small pivot
     // steps to bring the slides back down safely, and a joystick for the claw (x turns it, y tilts it)
     presets: [
-      { label: 'High basket', keys: ['b'], pad: 3, set: { joint_pivot: 66, joint_extend: 80, joint_wrist_pitch: 0 }, hint: 'Slides up to the high basket (measured: the sample about 5 cm over the rim)' },
+      { label: 'High basket', keys: ['b'], pad: 3, set: { joint_pivot: 66, joint_extend: 98.6, joint_wrist_pitch: 0 }, hint: 'Slides up to the high basket (measured: the sample about 5 cm over the rim)' },
       { label: 'Pivot up', keys: ['PageUp'], pad: 5, add: { joint_pivot: 3 }, hint: 'Slides a little steeper' },
       { label: 'Pivot down', keys: ['PageDown'], pad: 4, add: { joint_pivot: -3 }, hint: 'Slides a little lower' },
       { label: 'Slides down', keys: ['n'], pad: 0, set: { joint_pivot: 0, joint_extend: 0, joint_wrist_pitch: 0, joint_wrist_roll: 0 }, hint: 'Slides in and down' },
     ],
     stick: { label: 'Claw joystick', x: 'joint_wrist_roll', y: 'joint_wrist_pitch', rate: [180, 120], keys: ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'], pad: [14, 15, 12, 13], hint: 'Left and right turn the claw; up and down tilt it' },    // INTO THE DEEP with real physics: the basket structure from the official field CAD (am-5400), facing the robot
-    // with the high basket's opening right under the claw at the High basket pose (slides pivot 66, extension 80 %;
+    // with the high basket's opening right under the claw at the High basket pose (slides pivot 66, extension 98.6 % of 840 mm;
     // measured) and its post 10 cm clear of the robot's front; one sample (3.5 x 1.5 x 1.5 in, standing on end) is
     // gripped off the floor, carried up, and dropped into the high basket when the claw opens; from there it's physics
     scene: {
@@ -297,11 +297,11 @@ export const robots: Record<string, RobotInfo> = {
       ],
     },
     demo: [
-      { pose: { grip: 100, joint_extend: 15.6 }, hold: 0, move: [0.25, 0, 0], dwell: 0.1 },                   // up to the sample, claw open
+      { pose: { grip: 100, joint_extend: 19.2 }, hold: 0, move: [0.25, 0, 0], dwell: 0.1 },                   // up to the sample, claw open
       { pose: { grip: 28 }, hold: 0, pieces: { s1: 'physics' }, dwell: 0.15 },                            // closed until the fingers touch its sides
       { pose: { joint_extend: 0, joint_pivot: 25 }, hold: 0, dwell: 0 },                                    // lift it clear, slides in
       { pose: { joint_pivot: 66 }, hold: 0, move: [0.27, 0, 0], dwell: 0 },                                 // arm up, the baskets straight ahead
-      { pose: { joint_extend: 80 }, hold: 0, dwell: 0 },                                                    // full height before going in
+      { pose: { joint_extend: 98.6 }, hold: 0, dwell: 0 },                                                    // full height before going in
       { pose: {}, hold: 0, move: [0.6, 0, 0], dwell: 0.3 },                                                 // forward, over the basket
       { pose: { grip: 100 }, hold: 0, dwell: 0.8 },
       { pose: {}, hold: 0, move: [0.27, 0, 0], dwell: 0 },
@@ -326,20 +326,20 @@ export const robots: Record<string, RobotInfo> = {
         hint: 'Servos swing the claw up to hand the cone to the depositor' },
       { key: 'grip', label: 'Claw opening', min: 0, max: 45, step: 1, unit: '°', scale: 0.5,
         hint: 'Beveled claw, geared jaws' },
-      { key: 'joint_depositor', label: 'Depositor', min: 0, max: 100, step: 1, unit: '%', scale: 0.0089,
+      { key: 'joint_depositor', label: 'Depositor', min: 0, max: 100, step: 1, unit: '%', scale: 0.0089, pad: [5, 4],
         hint: 'Ring depositor on two Misumi SAR340 slides, 890 mm' },
-      { key: 'joint_dep_rotate', label: 'Depositor rotate', min: 0, max: 200, step: 1, unit: '°',
-        hint: 'Servo on the top slide turns the ring; the aligner stays on the slide' },
+      { key: 'joint_dep_rotate', label: 'Drop cone', min: 0, max: 200, step: 1, kind: 'hold', keys: [' '], pad: [7], competition: true, unit: '°',
+        hint: 'Servo on the top slide flips the ring over the pole while held, and brings it back when let go' },
     ],
     // the real driver controls: one button per junction height (the depositor raises the cone just clear of that
-    // pole) and one to bring out the slides; Drop cone turns the ring to flip the cone upright over the pole
+    // pole) and one to bring out the slides; holding Drop cone flips the ring over the
+    // pole, letting go brings it back (the same way Shreybot's deposit box works)
     presets: [
       { label: 'High junction', keys: ['ArrowUp'], pad: 12, set: { joint_depositor: 70 }, hint: 'Depositor up for the high junction (33.5 in)' },
       { label: 'Medium junction', keys: ['ArrowLeft'], pad: 14, set: { joint_depositor: 37 }, hint: 'Depositor up for the medium junction (23.5 in)' },
-      { label: 'Low junction', keys: ['ArrowDown'], pad: 13, set: { joint_depositor: 4 }, hint: 'Depositor up for the low junction (13.5 in)' },
+      { label: 'Low junction', keys: ['ArrowDown'], pad: 13, set: { joint_depositor: 18 }, hint: 'Depositor up for the low junction (13.5 in), far enough back to reach past the frame' },
       { label: 'Slides out', keys: ['o'], pad: 0, set: { joint_extend: 100, joint_lift: 0 }, hint: 'Claw slides out, claw down to a cone' },
-      { label: 'Drop cone', keys: [' '], pad: 7, set: { joint_dep_rotate: 200 }, hint: 'Ring turns, flipping the cone upright as it drops over the pole' },
-      { label: 'Depositor down', keys: ['n'], pad: 1, set: { joint_depositor: 0, joint_dep_rotate: 0 }, hint: 'Ring back and the depositor down' },
+      { label: 'Depositor down', keys: ['n'], pad: 1, set: { joint_depositor: 0 }, hint: 'Depositor all the way down' },
     ],
     // POWERPLAY with real physics: no field CAD exists, so the high junction is built from the manual (1 in pole,
     // 33.5 in to its top). A cone (4 in base, 5 in tall, hollow, 72 g) is taken off a stack by its neck, swung over the
@@ -351,8 +351,8 @@ export const robots: Record<string, RobotInfo> = {
       camera: { position: [-0.25, 1.0, 2.95], target: [0.0, 0.56, 0] },
       floor: 0.0074,
       junction: { at: [-0.5152, 0.0074, 0.102], height: 0.851, poleRadius: 0.0127, base: [0.16, 0.006, 0.16] },
-      solids: [],
-      release: { control: 'joint_dep_rotate', still: true, at: { axis: 1, beyond: 0.85 }, push: [0, 0, 0], inherit: false },
+      solids: ['joint_depositor'],                       // the V-shaped pole guide is solid: the cone lands on it and rides down
+      release: { control: 'joint_dep_rotate', still: true, at: { axis: 1, beyond: 0.3 }, push: [0, 0, 0], inherit: false },
       pieces: [
         {
           id: 'cone1', shape: 'cone', mass: 0.072, color: '#c4302b',
