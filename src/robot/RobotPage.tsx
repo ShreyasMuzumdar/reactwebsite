@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as RPointerEvent } from 'react';
+import { useProgress } from '@react-three/drei';
 import RobotRig, { type DriveKeys, type JointLimits, type PieceState, type RigInput } from './RobotRig';
 import { robots, type Pose, type RobotPreset } from './robots';
 import ThemeToggle from '../components/ThemeToggle';
+import ErrorBoundary from '../components/ErrorBoundary';
 import './RobotPage.css';
 
 const base = import.meta.env.BASE_URL;
@@ -28,6 +30,11 @@ const DEADZONE = 0.12;
 type DriveMode = 'keyboard' | 'sliders' | 'controller';
 type Drive = { x: number; y: number; w: number };   // -1..1: forward, left, turn left
 const NO_DRIVE: Drive = { x: 0, y: 0, w: 0 };
+// phones and tablets have no keyboard: they start on the on-screen joystick, with touch instructions
+const TOUCH = window.matchMedia('(hover: none) and (pointer: coarse)').matches;
+const WEBGL = (() => {
+  try { return !!document.createElement('canvas').getContext('webgl2'); } catch { return false; }
+})();
 type Held = { ckey: string; dir: number; t: number };
 
 /** Round joystick: drag the knob; up = forward, sideways = strafe; springs back when let go. */
@@ -76,6 +83,12 @@ function Joystick({ disabled, onMove }: { disabled: boolean; onMove: (x: number,
   );
 }
 
+/** Shown over the 3D view until the model is in. */
+function LoadingModel() {
+  const { progress } = useProgress();
+  return <div className="rig-loading" role="status">Loading 3D model… {Math.round(progress)}%</div>;
+}
+
 export default function RobotPage() {
   const id = new URLSearchParams(window.location.search).get('id')?.toLowerCase() ?? '';
   const robot = robots[id];
@@ -86,7 +99,7 @@ export default function RobotPage() {
   );
   const [values, setValues] = useState<Record<string, number>>(rest);
   const [keys, setKeys] = useState<DriveKeys>(NO_KEYS);
-  const [driveMode, setDriveMode] = useState<DriveMode>('keyboard');
+  const [driveMode, setDriveMode] = useState<DriveMode>(TOUCH ? 'sliders' : 'keyboard');
   const [drive, setDrive] = useState<Drive>(NO_DRIVE);
   const [padName, setPadName] = useState<string | null>(null);   // a connected controller, if any
   const padDrive = useRef<Drive>({ ...NO_DRIVE });                // controller sticks, read every frame
@@ -96,6 +109,7 @@ export default function RobotPage() {
   const [demoBase, setDemoBase] = useState<[number, number, number]>([0, 0, 0]);   // where the robot drives to in the demo
   const [fade, setFade] = useState(false);                // the scored piece fades away before the demo loops
   const [demoLoading, setDemoLoading] = useState(false);  // Play was pressed and the demo is still getting ready
+  const [demoFailed, setDemoFailed] = useState(false);    // the demo's files could not be downloaded
   const [demoLoaded, setDemoLoaded] = useState(false);   // the demo's field model loads on the first Play
   const [sceneKey, setSceneKey] = useState(0);
   const [phases, setPhases] = useState<Record<string, PieceState>>({});
@@ -104,6 +118,7 @@ export default function RobotPage() {
   const timer = useRef<number | undefined>(undefined);
   const startTimer = useRef<number | undefined>(undefined);   // Play demo starts just after its reset
   const pulseTimers = useRef<Record<string, number>>({});
+  const holding = useRef(new Set<string>());                   // hold controls being held right now
   const [limits, setLimits] = useState<JointLimits>({});
   const handleReady = useCallback((l: JointLimits) => { setLimits(l); setReady(true); }, []);
 
@@ -157,6 +172,7 @@ export default function RobotPage() {
     setDemoLoading(false);
     setSceneVis(false);
   }, []);
+  const handleDemoError = useCallback(() => { stopDemo(); setDemoFailed(true); }, [stopDemo]);
 
   // actions shared by the keyboard, a controller and the on-screen buttons
   // a preset moves controls to set values, or steps them (add), within each control's range
@@ -220,8 +236,20 @@ export default function RobotPage() {
     const c = robot?.controls.find((cc) => cc.key === key);
     if (!c) return;
     if (down) stopDemo();
+    if (down) holding.current.add(key); else holding.current.delete(key);
     setValues((v) => ({ ...v, [key]: down ? c.max : c.min }));
   }, [robot, stopDemo]);
+  // switching windows while holding a button: its release never arrives here, so let go of it now
+  useEffect(() => {
+    const letGo = () => [...holding.current].forEach((k) => hold(k, false));
+    const hidden = () => { if (document.hidden) letGo(); };
+    window.addEventListener('blur', letGo);
+    document.addEventListener('visibilitychange', hidden);
+    return () => {
+      window.removeEventListener('blur', letGo);
+      document.removeEventListener('visibilitychange', hidden);
+    };
+  }, [hold]);
   const direct = useCallback((key: string, dir: number) => {
     stopDemo();
     setValues((v) => ({ ...v, [key]: (v[key] ?? 0) === dir ? 0 : dir }));
@@ -347,7 +375,7 @@ export default function RobotPage() {
     };
   }, []);
   useEffect(() => {
-    if (!padName && driveMode === 'controller') setDriveMode('keyboard');
+    if (!padName && driveMode === 'controller') setDriveMode(TOUCH ? 'sliders' : 'keyboard');
   }, [padName, driveMode]);
 
   // Controller mode: left stick drives and strafes, right stick turns, D-pad presets, buttons for mechanisms
@@ -486,13 +514,23 @@ export default function RobotPage() {
     onPointerCancel: () => setDrive((d) => ({ ...d, w: 0 })),
     onLostPointerCapture: () => setDrive((d) => ({ ...d, w: 0 })),
   });
-  const modes: DriveMode[] = padName ? ['sliders', 'keyboard', 'controller'] : ['sliders', 'keyboard'];
-  const modeName: Record<DriveMode, string> = { sliders: 'Sliders', keyboard: 'Keyboard', controller: 'Controller' };
+  const modes: DriveMode[] = ['sliders', ...(TOUCH ? [] : ['keyboard' as const]), ...(padName ? ['controller' as const] : [])];
+  const modeName: Record<DriveMode, string> = { sliders: 'Joystick', keyboard: 'Keyboard', controller: 'Controller' };
   const hint = {
     keyboard: 'WASD to drive · Q/E to turn · keys on each control',
     sliders: 'Joystick to drive · hold a spin button to turn',
     controller: 'Left stick drives · right stick turns · buttons on each control',
   }[driveMode];
+
+  const trouble = (text: string, retry: boolean) => (
+    <div className="robot-trouble" role="alert">
+      <p>{text}</p>
+      <div>
+        {retry && <button type="button" onClick={() => window.location.reload()}>Try again</button>}
+        <a className="robot-back" href={`${base}#robots`}>← Back to the portfolio</a>
+      </div>
+    </div>
+  );
 
   return (
     <div className="robot-page">
@@ -507,8 +545,13 @@ export default function RobotPage() {
 
       <main className="robot-main">
         <section className="robot-stage" aria-label={`Interactive 3D model of ${robot.name}`}>
-          <RobotRig url={`${base}${robot.model}`} input={input} onReady={handleReady} demoLoaded={demoLoaded} view={robot.view} />
-          {ready && <span className="robot-stage-hint">{hint} · drag to orbit · scroll to zoom</span>}
+          {WEBGL ? (
+            <ErrorBoundary fallback={trouble("The 3D model couldn't load. Check your connection and try again.", true)}>
+              <RobotRig url={`${base}${robot.model}`} input={input} onReady={handleReady} demoLoaded={demoLoaded} onDemoError={handleDemoError} view={robot.view} />
+              {!ready && <LoadingModel />}
+            </ErrorBoundary>
+          ) : trouble("This browser can't show 3D graphics. Try another browser, or turn on hardware acceleration in its settings.", false)}
+          {ready && <span className="robot-stage-hint">{hint} · {TOUCH ? 'drag to look around · pinch to zoom' : 'drag to orbit · scroll to zoom'}</span>}
         </section>
 
         <aside className="robot-panel">
@@ -516,7 +559,7 @@ export default function RobotPage() {
             {robot.demo.length > 0 && (
               <button
                 type="button"
-                disabled={!ready}
+                disabled={!ready || demoFailed}
                 aria-busy={demoLoading}
                 onClick={() => {
                   if (demoStep !== null || demoLoading) { resetAll(); return; }   // Stop demo (or cancel while loading): the robot fully resets
@@ -549,11 +592,16 @@ export default function RobotPage() {
               Reset
             </button>
           </div>
+          {demoFailed && (
+            <p className="robot-demo-failed" role="alert">
+              The demo couldn't load. You can still drive the robot, or <button type="button" onClick={() => window.location.reload()}>reload the page</button> to try again.
+            </p>
+          )}
 
           <div className="robot-drive">
             <div className="robot-drive-head">
               <h2>Drive</h2>
-              <div className="robot-segment" role="radiogroup" aria-label="How to drive">
+              {modes.length > 1 && <div className="robot-segment" role="radiogroup" aria-label="How to drive">
                 {modes.map((m) => (
                   <button
                     key={m}
@@ -566,7 +614,7 @@ export default function RobotPage() {
                     {modeName[m]}
                   </button>
                 ))}
-              </div>
+              </div>}
             </div>
             {padName && driveMode !== 'controller' && (
               <p className="robot-pad-note">🎮 {padName} connected · choose Controller to drive with it</p>

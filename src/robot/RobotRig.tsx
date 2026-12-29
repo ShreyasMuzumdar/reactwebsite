@@ -1,11 +1,12 @@
 import { lazy, memo, Suspense, useEffect, useMemo, useRef, type MutableRefObject } from 'react';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
-import { ContactShadows, Environment, Html, OrbitControls, useGLTF, useProgress } from '@react-three/drei';
+import { ContactShadows, Environment, Html, OrbitControls, useGLTF } from '@react-three/drei';
 import * as THREE from 'three';
 import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib';
 import type { DemoSceneCfg, PiecePhase, RobotView } from './robots';
 import Terrain from './Terrain';
 import Floor from './Floor';
+import ErrorBoundary from '../components/ErrorBoundary';
 import { groundHeight, terrainHeight } from './terrainField';
 
 // real-physics demos (Rapier) load only on robots that have one
@@ -418,7 +419,7 @@ function Robot({
         o.castShadow = true;
         const mats = (o as THREE.Mesh).material;
         for (const m of Array.isArray(mats) ? mats : [mats]) {
-          if (/carbon/i.test(m.name)) applyCarbonTwill(m);
+          if (/carbon(?!ate)/i.test(m.name)) applyCarbonTwill(m);      // not polycarbonate
         }
       }
     });
@@ -805,20 +806,12 @@ function DemoCamera({ input }: { input: MutableRefObject<RigInput> }) {
   return null;
 }
 
-function Loader() {
-  const { progress } = useProgress();
-  return (
-    <Html center>
-      <div className="rig-loading">Loading 3D model… {Math.round(progress)}%</div>
-    </Html>
-  );
-}
-
 function RobotRig({
   url, input, onReady,
   demoLoaded = false,
+  onDemoError,
   view,
-}: { url: string; input: MutableRefObject<RigInput>; onReady: (limits: JointLimits) => void; demoLoaded?: boolean;
+}: { url: string; input: MutableRefObject<RigInput>; onReady: (limits: JointLimits) => void; demoLoaded?: boolean; onDemoError?: () => void;
     view?: RobotView }) {
   const pose = useRef<Pose>({ x: 0, z: 0, yaw: 0, vx: 0, vy: 0, w: 0 });
   const rootRef = useRef<THREE.Object3D | null>(null);
@@ -831,15 +824,22 @@ function RobotRig({
     >
       {!view?.terrain && <ambientLight intensity={0.35} />}
       {!view?.terrain && <directionalLight position={[2, 3, 1.5]} intensity={1.1} />}
-      <Environment preset="studio" environmentIntensity={view?.terrain ? 0.4 : 0.65} />
+      {/* the studio lighting comes from another server: without it, plain lights do */}
+      <ErrorBoundary fallback={<hemisphereLight args={['#ffffff', '#8a8f98', view?.terrain ? 0.8 : 1.6]} />}>
+        <Suspense fallback={null}>
+          <Environment preset="studio" environmentIntensity={view?.terrain ? 0.4 : 0.65} />
+        </Suspense>
+      </ErrorBoundary>
       {view?.terrain ? <Terrain follow={pose} /> : <Floor />}
-      <Suspense fallback={<Loader />}>
+      <Suspense fallback={null}>
         <Robot url={url} input={input} pose={pose} onReady={onReady} rootRef={rootRef} shadow={view?.shadow} terrain={view?.terrain} maxTurn={view?.maxTurn} sticky={view?.sticky} />
       </Suspense>
       {input.current.scene && demoLoaded && (
-        <Suspense fallback={null}>
-          <DemoPhysics input={input} rootRef={rootRef} />
-        </Suspense>
+        <ErrorBoundary fallback={null} onError={onDemoError}>
+          <Suspense fallback={null}>
+            <DemoPhysics input={input} rootRef={rootRef} />
+          </Suspense>
+        </ErrorBoundary>
       )}
       <OrbitControls
         makeDefault

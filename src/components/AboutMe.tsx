@@ -1,14 +1,10 @@
 import './AboutMe.css'
 import TypewriterEffect from './TypewriterEffect'
 import FloatingElement from './FloatingElement'
-import VoiceAssistant from './VoiceAssistant'
 
 const AboutMe = () => {
   return (
     <section id="about" className="about-section">
-      <div className="about-voice">
-        <VoiceAssistant />
-      </div>
       <div className="container about-container">
         <div className="about-grid">
           <div className="about-intro">

@@ -25,13 +25,6 @@
   width: 100%;
 }
 
-.about-voice {
-  position: absolute;
-  top: clamp(0.75rem, 2vh, 1.25rem);
-  right: clamp(1rem, 2vw, 2rem);
-  z-index: 10;
-}
-
 /* Intro on top, Education & Experience along the bottom */
 .about-grid {
   display: flex;
@@ -119,7 +112,4 @@
     padding: 0 1rem;
   }
 
-  .about-voice {
-    right: 1rem;
-  }
 }

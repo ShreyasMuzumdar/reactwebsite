@@ -6,7 +6,7 @@ param(
 )
 $ErrorActionPreference = "Stop"
 $proj    = Split-Path $PSScriptRoot -Parent
-$src     = Join-Path $proj "public\files\$Name.usdz"
+$src     = Join-Path (Split-Path $proj -Parent) "robot-ar-models\originals\$Name.usdz"   # the AR files live in their own project
 $work    = Join-Path $env:TEMP "robots"
 $raw     = Join-Path $work "$Name.raw.glb"
 $report  = Join-Path $work "$Name.json"
