@@ -62,7 +62,7 @@ const Projects = (): React.ReactElement => {
       docs: `https://shreyasmuzumdar.github.io/engineering-documentation/project-docs/hand-tracking-mouse`
     },
     {
-      title: "ShreyAI Voice Assistant",
+      title: "Voice Cloning",
       description: "A combined system that pairs my ShreyAI custom-cloned voice with a local voice assistant powered by DeepSeek/Ollama. Runs on Mac/Raspberry Pi to enable natural voice interactions and control of devices.",
       categories: ["AI & ML", "IoT", "Raspberry Pi"],
       icon: 'robot' as const,
@@ -87,6 +87,13 @@ const Projects = (): React.ReactElement => {
       docs: `https://shreyasmuzumdar.github.io/engineering-documentation/project-docs/python-automations`
     },
     {
+      title: "Interactive Robot Showcase",
+      description: "Used Blender to develop interactive, video game-style webpages for every robot I have worked on. Used to show others how my robots work and to visualize how different mechanisms will work with the rest of the robot.",
+      categories: ["3D Modeling", "Web"],
+      icon: 'gamepad' as const,
+      docs: `https://shreyasmuzumdar.github.io/engineering-documentation/project-docs/robot-showcase`
+    },
+    {
       title: "Satellite Tracking Project",
       description: "School project that uses MATLAB and Arduino to track the position of a satellite and display it on a real-time GUI. Combines embedded systems with computational modeling for orbital tracking.",
       categories: ["Arduino", "MATLAB"],
@@ -105,7 +112,7 @@ const Projects = (): React.ReactElement => {
 
   const isFeatured = (title: string) => featuredTitles.includes(title);
 
-  const filterCategories = ["Featured", "All", "AI & ML", "Computer Vision", "Arduino", "IoT", "Automation", "3D Printing", "Raspberry Pi","Python"];
+  const filterCategories = ["Featured", "All", "AI & ML", "Computer Vision", "Arduino", "IoT", "Automation", "3D Printing", "3D Modeling", "Raspberry Pi","Python"];
 
   const filteredProjects = projects.filter(project => {
     const matchesCategory =
