@@ -1,4 +1,4 @@
-import { lazy, memo, Suspense, useEffect, useMemo, useRef, type MutableRefObject } from 'react';
+import { lazy, memo, Suspense, useEffect, useMemo, useRef, useState, type MutableRefObject } from 'react';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import { ContactShadows, Environment, Html, OrbitControls, useGLTF } from '@react-three/drei';
 import * as THREE from 'three';
@@ -6,6 +6,7 @@ import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib';
 import type { DemoSceneCfg, PiecePhase, RobotView } from './robots';
 import Terrain from './Terrain';
 import Floor from './Floor';
+import { mergeParts } from './mergeParts';
 import ErrorBoundary from '../components/ErrorBoundary';
 import { groundHeight, terrainHeight } from './terrainField';
 
@@ -246,6 +247,37 @@ roughnessFactor = clamp(roughnessFactor * (1.3 - 0.6 * tw), 0.12, 1.0);`);
 }
 const START_TARGET: [number, number, number] = [0, 0.14, 0];
 // terrain: points along a wheel's footprint (m, along the robot) where the ground is sampled
+/** A part's box at rest, measured the first time it is asked for (joining parts changes how boxes come out). */
+const restBoxes = new WeakMap<THREE.Object3D, THREE.Box3>();
+function boxOf(o: THREE.Object3D, exact = false) {
+  let b = restBoxes.get(o);
+  if (!b) { o.updateWorldMatrix(true, true); restBoxes.set(o, (b = new THREE.Box3().setFromObject(o, exact))); }
+  return b;
+}
+
+/** The soft shadow on the floor. Drawing it means drawing the whole robot again, so it is only redrawn while something moves. */
+function SoftShadow({ scene, input, scale, far }: { scene: THREE.Object3D; input: MutableRefObject<RigInput>; scale: number; far: number }) {
+  const [still, setStill] = useState(false);
+  const watch = useRef({ nodes: [] as THREE.Object3D[], of: null as THREE.Object3D | null, sum: NaN, calm: 0 });
+  useFrame(() => {
+    const w = watch.current;
+    if (w.of !== scene) {
+      w.of = scene;
+      w.nodes = [scene];
+      scene.traverse((o) => { if ((o.userData as { joint?: unknown }).joint) w.nodes.push(o); });
+    }
+    let sum = 0;
+    w.nodes.forEach((o, i) => { const p = o.position, q = o.quaternion; sum += (i + 1) * (p.x + 2 * p.y + 3 * p.z + 5 * q.x + 7 * q.y + 11 * q.z + 13 * q.w); });
+    const moved = Math.abs(sum - w.sum) > 1e-7 || !Number.isFinite(w.sum) || !!input.current.scene?.visible;
+    w.sum = sum;
+    w.calm = moved ? 0 : w.calm + 1;
+    if (moved && still) setStill(false);
+    else if (w.calm === 15 && !still) setStill(true);
+  });
+  // changing 'frames' starts its count again, so coming to rest draws it once more in the final pose
+  return <ContactShadows frames={still ? 1 : Infinity} position={[0, 0.001, 0]} opacity={0.55} scale={scale} blur={2.4} far={far} />;
+}
+
 const WHEEL_SAMPLES = [-0.1, -0.05, 0, 0.05, 0.1];   // constant, so re-renders don't reset the view
 
 function Robot({
@@ -268,6 +300,9 @@ function Robot({
 
   // Find every joint node and remember its rest pose
   const { joints, turnRadius } = useMemo(() => {
+    boxOf(scene, true);                        // the robot's own box to the last vertex, so its wheels really touch the floor
+    scene.traverse((o) => { if ((o.userData as { joint?: unknown }).joint) boxOf(o); });
+    mergeParts(scene);
     const list: Joint[] = [];
     scene.updateMatrixWorld(true);
     scene.traverse((o) => {
@@ -287,7 +322,7 @@ function Robot({
       };
       if (meta.type === 'spin') {
         // wheel radius = half the wheel's height, measured from its geometry
-        const size = new THREE.Box3().setFromObject(o).getSize(new THREE.Vector3());
+        const size = boxOf(o).getSize(new THREE.Vector3());
         j.radius = Math.max(size.y / 2, 0.01);
         // positive spin = rolling forward (+X), checked in world space so it holds however
         // the joint itself is oriented: the world axis must point along -Z (glTF: left = -Z)
@@ -297,7 +332,7 @@ function Robot({
       if (meta.type === 'swerve') {
         // swerve wheel: same rules as a mecanum wheel (radius from its height, + = rolling forward with the
         // module pointing forward), checked at rest where every module points forward
-        const size = new THREE.Box3().setFromObject(o).getSize(new THREE.Vector3());
+        const size = boxOf(o).getSize(new THREE.Vector3());
         j.radius = Math.max(size.y / 2, 0.01);
         const worldAxis = j.axis.clone().applyQuaternion(o.getWorldQuaternion(new THREE.Quaternion()));
         if (worldAxis.z > 0) j.axis.negate();
@@ -321,7 +356,7 @@ function Robot({
     // distance from the robot centre to the wheels, for turning on the spot
     // (only the wheels themselves: motor pulleys also use the spin type)
     const wheels = list.filter((j) => j.meta.type === 'spin' && /^joint_wheel_/.test(j.node.name));
-    const centres = wheels.map((j) => new THREE.Box3().setFromObject(j.node).getCenter(new THREE.Vector3()));
+    const centres = wheels.map((j) => boxOf(j.node).getCenter(new THREE.Vector3()));
     const mid = centres.reduce((a, c) => a.add(c), new THREE.Vector3()).multiplyScalar(1 / Math.max(centres.length, 1));
     const halfLen = Math.max(...centres.map((c) => Math.abs(c.x - mid.x)), 0.05);
     const halfWidth = Math.max(...centres.map((c) => Math.abs(c.z - mid.z)), 0.05);
@@ -370,7 +405,7 @@ function Robot({
   // wheels on the floor; robots without wheel joints fall back to the bounding-box centre
   const offset = useMemo(() => {
     scene.updateMatrixWorld(true);
-    const box = new THREE.Box3().setFromObject(scene);
+    const box = boxOf(scene);
     const c = box.getCenter(new THREE.Vector3());
     const wheels: THREE.Vector3[] = [];
     scene.traverse((o) => {
@@ -741,7 +776,7 @@ function Robot({
           }}>Swerve stuck!</div>
         </Html>
       )}
-      {!terrain && <ContactShadows position={[0, 0.001, 0]} opacity={0.55} scale={shadow?.scale ?? 1.2} blur={2.4} far={shadow?.far ?? 0.6} />}
+      {!terrain && <SoftShadow scene={scene} input={input} scale={shadow?.scale ?? 1.2} far={shadow?.far ?? 0.6} />}
     </group>
   );
 }
